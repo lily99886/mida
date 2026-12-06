@@ -44,7 +44,13 @@
                 :size="44"
               />
               <div class="seller-card__info">
-                <div class="seller-card__name">{{ seller?.nickname || item.sellerName }}</div>
+                <div class="seller-card__name">
+                  {{ seller?.nickname || item.sellerName }}
+                  <van-tag size="mini" plain type="primary">发布者</van-tag>
+                </div>
+                <div class="muted seller-card__hint">
+                  这件闲置由 {{ seller?.nickname || item.sellerName }} 发布，点「聊一聊」直接联系 TA
+                </div>
                 <div class="seller-card__meta">
                   <van-tag type="primary" plain>{{ sellerLevel }}</van-tag>
                   <span v-if="seller?.creditScore" class="muted">信用 {{ seller.creditScore }}</span>
@@ -85,7 +91,9 @@
         <van-button round plain icon="upgrade" @click="goBoost">曝光</van-button>
       </template>
       <template v-else>
-        <van-button round plain icon="chat-o" @click="onChat">聊一聊</van-button>
+        <van-button round plain icon="chat-o" :loading="chatLoading" @click="onChat">
+          {{ chatLoading ? '正在打开…' : `与${seller?.nickname || item.sellerName || '卖家'}聊一聊` }}
+        </van-button>
         <van-button
           round
           type="primary"
@@ -121,6 +129,7 @@ import {
   paySecondhandOrder
 } from '@/api/secondhand'
 import { createSession } from '@/api/im'
+import { HYBRID_MODE } from '@/api/hybrid'
 import { getWallet } from '@/api/trade'
 import { useUserStore } from '@/stores/user'
 import { AUTH_LEVEL, label as enumLabel } from '@/constants/enums'
@@ -138,6 +147,7 @@ const wallet = ref(null)
 const loading = ref(false)
 const error = ref(null)
 const buying = ref(false)
+const chatLoading = ref(false)
 const payDialogShow = ref(false)
 const pendingOrderNo = ref('')
 
@@ -192,19 +202,27 @@ async function onChat() {
     router.push({ name: 'authCenter', query: { from: route.fullPath } })
     return
   }
-  if (HYBRID_MODE) {
-    showToast('真实后端暂不支持从商品发起会话，请从消息页进入已有会话')
-    return
-  }
+  if (chatLoading.value) return
+  chatLoading.value = true
   try {
-    const result = await createSession({
-      targetId: seller.value.userId,
-      bizType: 3,
-      bizNo: item.value.itemId
+    // POST /api/v1/sessions 会复用两人已有的单聊，所以「已加搭子」时进的是同一条会话，不会再显示陌生人；
+    // 还没加搭子时新建的会话由后端标记 stranger，聊天页据此提示"陌生人会话"。
+    const result = await createSession({ targetId: String(seller.value.userId) })
+    const sessionId = result?.sessionId || result?.id
+    if (!sessionId) throw new Error('empty session')
+    router.push({
+      path: `/chat/${sessionId}`,
+      query: {
+        from: 'market',
+        itemId: item.value.itemId,
+        itemTitle: item.value.title,
+        peerName: seller.value.nickname || ''
+      }
     })
-    router.push(`/chat/${result.sessionId}`)
   } catch (e) {
     showToast(e.message || '打开聊天失败')
+  } finally {
+    chatLoading.value = false
   }
 }
 
@@ -396,6 +414,14 @@ onMounted(load)
 .seller-card__name {
   font-size: 15px;
   font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.seller-card__hint {
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .seller-card__meta {

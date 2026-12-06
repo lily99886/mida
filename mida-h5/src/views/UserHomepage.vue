@@ -223,9 +223,21 @@
                 <van-button block round size="small" type="primary" :loading="followLoading" @click="toggleFollow">
                   {{ following ? '已关注，继续加油' : '关注 TA，看最新动态' }}
                 </van-button>
-                <van-button block round size="small" plain icon="chat-o" :loading="chatLoading" @click="goChat">
+                <van-button
+                  v-if="isFriend"
+                  block
+                  round
+                  size="small"
+                  plain
+                  icon="chat-o"
+                  :loading="chatLoading"
+                  @click="goChat"
+                >
                   发消息打个招呼
                 </van-button>
+                <p v-else class="muted homepage__side-tip">
+                  未加搭子：只能从 TA 发布的闲置点「聊一聊」发起沟通，互相加搭子后才能在这里聊。
+                </p>
                 <van-button block round size="small" plain @click="moreShow = true">举报 / 屏蔽</van-button>
               </div>
             </div>
@@ -397,6 +409,12 @@ const activeText = computed(() => {
 })
 const weeklyVisit = computed(() => Math.max(1, Math.round(Number(homepage.value?.visitCount || 0) / 4)))
 
+/**
+ * 是否已经是搭子：后端 HomepageVO.friend 明确给出（mate_match 是否存在）。
+ * 只有明确 false 才当成陌生人；Mock 老数据没有这个字段时保持可用（不当成 false）。
+ */
+const isFriend = computed(() => homepage.value?.friend !== false)
+
 const recentItems = computed(() => {
   const rows = []
   const latestPost = posts.value[0]
@@ -563,6 +581,10 @@ function goPublish() {
  * 接口不通再退回本地会话，保证按钮不会点了没反应。
  */
 async function goChat() {
+  if (homepage.value?.friend === false) {
+    showToast('未加搭子，请从 TA 的闲置点「聊一聊」发起沟通')
+    return
+  }
   const peerId = homepage.value?.userId || viewedUserId.value
   if (!peerId) return
   if (chatLoading.value) return

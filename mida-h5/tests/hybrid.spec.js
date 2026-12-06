@@ -122,6 +122,62 @@ describe('混合模式后端路径映射', () => {
     expect(resp.data.data.distance).toBe('568m')
   })
 
+  it('搭子列表/删搭子/建会话都走 /api/v1，漏映射会让好友关系停留在 Mock 里', () => {
+    const list = config('/matches', 'get')
+    list.params = { size: 20 }
+    expect(adaptHybridRequest(list)).toBe(true)
+    expect(list.url).toBe('/matches')
+    expect(list.baseURL).toBe('/api/v1')
+    expect(list.__hybridV1Type).toBe('matches-list')
+
+    // 删搭子必须打到真后端，否则 match 行还在 → 删了好友仍是好友、还能进私聊
+    const remove = config('/matches/2129460000000000102', 'delete')
+    expect(adaptHybridRequest(remove)).toBe(true)
+    expect(remove.url).toBe('/matches/2129460000000000102')
+    expect(remove.baseURL).toBe('/api/v1')
+
+    // 二手「聊一聊」：POST /sessions 复用/新建两人单聊
+    const create = config('/sessions', 'post')
+    expect(adaptHybridRequest(create)).toBe(true)
+    expect(create.url).toBe('/sessions')
+    expect(create.baseURL).toBe('/api/v1')
+    expect(create.__hybridV1Type).toBe('session-create')
+  })
+
+  it('搭子列表与陌生人口径：会话 stranger 只认布尔，ID 统一成字符串', () => {
+    const wrap = (type, data) => ({
+      data: { code: 0, data },
+      config: { __hybridV1: true, __hybridV1Type: type, method: 'get', params: {} }
+    })
+
+    const matches = adaptHybridResponse(
+      wrap('matches-list', {
+        list: [{ matchId: '2129455799863975938', userId: '2129460000000000102', sessionId: '', nickname: '林晚' }],
+        nextCursor: '',
+        hasMore: false
+      })
+    )
+    expect(matches.data.data.list[0].userId).toBe('2129460000000000102')
+    expect(matches.data.data.list[0].sessionId).toBe('')
+
+    const sessions = adaptHybridResponse(
+      wrap('sessions', {
+        list: [
+          { sessionId: '2129463138390228993', type: 1, peerUserId: '2129460000000000102', stranger: true },
+          { sessionId: '2129463506851446786', type: 1, peerUserId: '2129460000000000104', stranger: false },
+          { sessionId: '2129455799863975938', type: 2, stranger: null }
+        ],
+        nextCursor: '',
+        hasMore: false
+      })
+    )
+    expect(sessions.data.data.list[0].stranger).toBe(true)
+    expect(sessions.data.data.list[1].stranger).toBe(false)
+    // null/undefined 不能被当成"是陌生人"或"是好友"，统一按布尔 false
+    expect(sessions.data.data.list[2].stranger).toBe(false)
+    expect(sessions.data.data.list[0].peerUserId).toBe('2129460000000000102')
+  })
+
   it('需求列表/详情/附近响应仍被归一化成页面要的结构', () => {
     const wrap = (type, data) => ({
       data: { code: 0, data },

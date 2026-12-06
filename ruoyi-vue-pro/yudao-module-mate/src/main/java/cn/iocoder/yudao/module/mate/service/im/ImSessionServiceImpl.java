@@ -27,7 +27,8 @@ import static cn.iocoder.yudao.module.mate.enums.ErrorCodeConstants.PARAM_INVALI
 import static cn.iocoder.yudao.module.mate.enums.ErrorCodeConstants.QUOTA_EXCEEDED;
 import static cn.iocoder.yudao.module.mate.enums.ErrorCodeConstants.RESOURCE_OWNER_MISMATCH;
 import cn.iocoder.yudao.module.mate.dal.dataobject.auth.SysUserDO;
-import cn.iocoder.yudao.module.mate.dal.mysql.moment.UserFollowMapper;
+import cn.iocoder.yudao.module.mate.dal.mysql.match.MateMatchMapper;
+import cn.iocoder.yudao.module.mate.dal.dataobject.match.MateMatchDO;
 import cn.iocoder.yudao.module.mate.service.auth.AuthService;
 import cn.iocoder.yudao.module.mate.dal.dataobject.im.ImMessageDO;
 
@@ -55,7 +56,7 @@ public class ImSessionServiceImpl implements ImSessionService {
     @Resource
     private AuthService authService;
     @Resource
-    private UserFollowMapper userFollowMapper;
+    private MateMatchMapper matchMapper;
 
     @Override
     public CursorPage<SessionItem> listSessions(Long userId, String cursor, int size) {
@@ -115,6 +116,16 @@ public class ImSessionServiceImpl implements ImSessionService {
         if (existing != null) {
             return existing.getSessionId();
         }
+        // 复用两人已有的单聊（典型场景：先从闲置「聊一聊」聊过，之后才成为搭子）。
+        // 不复用的话会为同一对人再建一条会话，消息被拆成两段、消息列表里同一个人出现两次。
+        Long reused = findActiveSingleBetween(userLowId, userHighId);
+        if (reused != null) {
+            ImSessionDO bind = new ImSessionDO();
+            bind.setSessionId(reused);
+            bind.setMatchId(matchId);
+            sessionMapper.updateById(bind);
+            return reused;
+        }
         ImSessionDO session = ImSessionDO.builder()
                 .type(ImSessionTypeEnum.SINGLE.getType())
                 .matchId(matchId)
@@ -134,17 +145,9 @@ public class ImSessionServiceImpl implements ImSessionService {
             throw exception(PARAM_INVALID);
         }
         // 先查"我参与的会话里，是否已存在与目标的两人单聊"，避免重复建会话把消息拆成两段
-        for (ImSessionMemberDO membership : memberMapper.selectListByUser(userId)) {
-            ImSessionDO session = sessionMapper.selectById(membership.getSessionId());
-            if (session == null || Objects.equals(session.getStatus(), 2)) {
-                continue;
-            }
-            if (!Objects.equals(session.getType(), ImSessionTypeEnum.SINGLE.getType())) {
-                continue;
-            }
-            if (memberMapper.existsMember(session.getSessionId(), targetUserId)) {
-                return session.getSessionId();
-            }
+        Long existing = findActiveSingleBetween(userId, targetUserId);
+        if (existing != null) {
+            return existing;
         }
         ImSessionDO session = ImSessionDO.builder()
                 .type(ImSessionTypeEnum.SINGLE.getType())
@@ -366,6 +369,29 @@ public class ImSessionServiceImpl implements ImSessionService {
         memberMapper.advanceLastReadSeq(sessionId, userId, seq);
     }
 
+    /**
+     * 两人之间"还活着"的单聊（status != 2）。已归档的会话不算，
+     * 删好友后重新从闲置发起沟通时应当开一条新的，而不是把旧记录翻出来。
+     */
+    private Long findActiveSingleBetween(Long userId, Long targetUserId) {
+        if (userId == null || targetUserId == null) {
+            return null;
+        }
+        for (ImSessionMemberDO membership : memberMapper.selectListByUser(userId)) {
+            ImSessionDO session = sessionMapper.selectById(membership.getSessionId());
+            if (session == null || Objects.equals(session.getStatus(), 2)) {
+                continue;
+            }
+            if (!Objects.equals(session.getType(), ImSessionTypeEnum.SINGLE.getType())) {
+                continue;
+            }
+            if (memberMapper.existsMember(session.getSessionId(), targetUserId)) {
+                return session.getSessionId();
+            }
+        }
+        return null;
+    }
+
     private void insertMember(Long sessionId, Long userId, Integer role) {
         memberMapper.insert(ImSessionMemberDO.builder()
                 .sessionId(sessionId).userId(userId).role(role).lastReadSeq(0L).build());
@@ -388,12 +414,7 @@ public class ImSessionServiceImpl implements ImSessionService {
             }
         }
         SysUserDO peer = safeUser(peerUserId);
-        boolean stranger = false;
-        if (peerUserId != null) {
-            boolean iFollow = userFollowMapper.selectByFollowerAndFollowee(selfId, peerUserId) != null;
-            boolean followMe = userFollowMapper.selectByFollowerAndFollowee(peerUserId, selfId) != null;
-            stranger = !(iFollow && followMe);
-        }
+        boolean stranger = isStranger(selfId, peerUserId);
 
         // 列表要显示"最后一条是谁说的"，取 seq 最大的一条即可
         ImMessageDO last = messageMapper.selectHistory(session.getSessionId(), null, 1).stream()
@@ -412,6 +433,23 @@ public class ImSessionServiceImpl implements ImSessionService {
                 peer == null ? null : peer.getAvatarUrl(), peer == null ? null : peer.getAuthLevel(),
                 lastSenderId, lastSenderNickname, last == null ? null : last.getContent(), stranger,
                 session.getName());
+    }
+
+    /**
+     * 陌生人 = 两人之间没有搭子关系（mate_match 无行）。
+     *
+     * <p>这里必须和「我的搭子」列表（GET /matches）用同一个口径：好友关系只由 mate_match 表达，
+     * 关注（user_follow）是 M5 动态流的独立概念，加搭子并不会写 user_follow。
+     * 旧实现用「互相关注」判好友，导致刚刚加成功的搭子仍被标成陌生人，
+     * 删好友（物理删 match）也不会让标记消失。删好友后 match 被物理删除，
+     * 这里自然又变回陌生人，和「只能从闲置/需求发起沟通」的规则一致。
+     */
+    boolean isStranger(Long selfId, Long peerId) {
+        if (selfId == null || peerId == null) {
+            return false;
+        }
+        MateMatchDO match = matchMapper.selectByLowHigh(Math.min(selfId, peerId), Math.max(selfId, peerId));
+        return match == null;
     }
 
     /** 用户注销或数据缺失时不能让整个会话列表挂掉 */

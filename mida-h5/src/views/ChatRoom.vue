@@ -6,6 +6,24 @@
       </template>
     </van-nav-bar>
 
+    <div v-if="marketContext" class="chat__context" @click="goMarketItem">
+      <van-icon name="shop-o" />
+      <span class="chat__context-text">正在咨询闲置：{{ marketContext.itemTitle || marketContext.itemId }}</span>
+      <van-icon name="arrow" />
+    </div>
+
+    <!-- 陌生人会话：没加搭子时只允许从闲置/需求发起沟通，这里明示身份并给出加搭子入口 -->
+    <div v-if="stranger && !isGroupChat" class="chat__stranger">
+      <van-icon name="warning-o" class="chat__stranger-icon" />
+      <div class="chat__stranger-text">
+        <strong>陌生人会话</strong>
+        <span>你们还不是搭子，只能就闲置或需求沟通，加为搭子后才能长期聊天。</span>
+      </div>
+      <van-button size="mini" type="primary" round :loading="addingFriend" @click="onAddFriend">
+        加搭子
+      </van-button>
+    </div>
+
     <div v-if="!localMode && !mockMode && socketState !== 'online'" class="chat__offline">
       实时连接不可用，已切换为轮询补齐消息
     </div>
@@ -116,6 +134,7 @@
       :pinned="prefs.pinned"
       :muted="prefs.muted"
       :blocked="blocked"
+      :is-friend="!stranger"
       @toggle="onTogglePref"
       @block="onToggleBlock"
       @action="onMenuAction"
@@ -223,7 +242,7 @@ import {
   renameGroup,
   sendMessage
 } from '@/api/im'
-import { deleteFriend, listFriends } from '@/api/friend'
+import { addFriend, deleteFriend, listFriends } from '@/api/friend'
 import { getUserCard, getUserHomepage } from '@/api/auth'
 import { createChatSocket } from '@/ws/stomp'
 import { useUserStore } from '@/stores/user'
@@ -272,6 +291,14 @@ const reportShow = ref(false)
 const peerId = ref('')
 const peerAvatar = ref('')
 const sessionType = ref(Number(localThread?.type) || 1)
+// 好友/陌生人只认后端算好的 stranger（= 两人之间没有 mate_match），
+// 本地演示线程没有这条关系，按"已加搭子"处理，避免 Mock 模式整页都在提示陌生人。
+const stranger = ref(false)
+const addingFriend = ref(false)
+const marketContext = computed(() => {
+  if (route.query.from !== 'market') return null
+  return { itemId: String(route.query.itemId || ''), itemTitle: String(route.query.itemTitle || '') }
+})
 const moreShow = ref(false)
 const transferPickShow = ref(false)
 const prefs = ref(getPrefs(sessionId))
@@ -720,6 +747,37 @@ async function onMenuAction(kind) {
   }
 }
 
+function goMarketItem() {
+  if (!marketContext.value?.itemId) return
+  router.push(`/market/${marketContext.value.itemId}`)
+}
+
+/**
+ * 陌生人会话里直接加搭子：双向喜欢才会成为搭子（match），
+ * 只有我单方面点就只是"申请已发送"，状态不能提前改成好友。
+ */
+async function onAddFriend() {
+  if (!peerId.value || addingFriend.value) return
+  addingFriend.value = true
+  try {
+    const data = await addFriend(peerId.value)
+    if (data?.matched) {
+      stranger.value = false
+      showSuccessToast('已加为搭子')
+      if (data.sessionId && String(data.sessionId) !== sessionId) {
+        // 后端可能复用了另一条已有单聊，跟着跳过去，避免同一个人的消息被拆成两段
+        router.replace(`/chat/${data.sessionId}`)
+      }
+    } else {
+      showToast('已发送搭子申请，等对方也加你后就能长期聊天')
+    }
+  } catch (e) {
+    showToast(e.message || '加搭子失败')
+  } finally {
+    addingFriend.value = false
+  }
+}
+
 function openCardPopup() {
   moreShow.value = false
   cardPopup.value = true
@@ -890,6 +948,8 @@ async function loadSession() {
       session.name ||
       (Number(session.type) === 2 ? '搭子群聊' : '会话')
     sessionType.value = Number(session.type) || 1
+    // 后端口径：mate_match 不存在 = 陌生人（删好友后物理删 match，会立刻变回陌生人）
+    stranger.value = !isGroupChat.value && session.stranger === true
     members.value = detail?.members || []
     peerAvatar.value = String(session.peerAvatarUrl || session.avatarUrl || '')
     if (members.value.length) {
@@ -963,6 +1023,56 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: #ff7d00;
   background: #fff7e8;
+}
+
+/* 从闲置详情「聊一聊」进来的，顶部保留商品上下文，点一下回详情 */
+.chat__context {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  font-size: 12px;
+  color: var(--mida-primary);
+  background: #fff4ec;
+  cursor: pointer;
+}
+
+.chat__context-text {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat__stranger {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  background: #fff7e8;
+  border-bottom: 1px solid rgba(255, 125, 0, 0.14);
+}
+
+.chat__stranger-icon {
+  flex: none;
+  font-size: 18px;
+  color: #ff7d00;
+}
+
+.chat__stranger-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #8a5a1f;
+}
+
+.chat__stranger-text strong {
+  font-size: 13px;
+  color: #d46b08;
 }
 
 .chat__body {

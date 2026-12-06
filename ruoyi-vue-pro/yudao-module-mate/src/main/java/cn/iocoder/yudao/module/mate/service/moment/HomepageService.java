@@ -20,7 +20,7 @@ public interface HomepageService {
     }
 
     record Homepage(Long userId, String nickname, String avatarUrl, Integer authLevel, Integer schoolId,
-                    Long followingCount, Long followerCount, boolean following,
+                    Long followingCount, Long followerCount, boolean following, boolean friend,
                     ConfigView config, List<MomentPostService.PostItem> posts,
                     List<GoodsService.GoodsItem> goods) {
     }

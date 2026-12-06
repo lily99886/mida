@@ -55,7 +55,7 @@ public class AppHomepageController {
     }
 
     public record HomepageVO(Long userId, String nickname, String avatarUrl, Integer authLevel, Integer schoolId,
-                             Long followingCount, Long followerCount, Boolean following,
+                             Long followingCount, Long followerCount, Boolean following, Boolean friend,
                              ConfigVO config, List<PostVO> posts, List<GoodsVO> goods) {
     }
 
@@ -83,7 +83,7 @@ public class AppHomepageController {
                 homepage.config().modulesJson());
         return success(new HomepageVO(homepage.userId(), homepage.nickname(), homepage.avatarUrl(),
                 homepage.authLevel(), homepage.schoolId(), homepage.followingCount(), homepage.followerCount(),
-                homepage.following(), config, posts, goods));
+                homepage.following(), homepage.friend(), config, posts, goods));
     }
 
     @PutMapping("/homepages/config")

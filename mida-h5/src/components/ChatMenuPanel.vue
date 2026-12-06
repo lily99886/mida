@@ -69,7 +69,7 @@
           <span class="chat-menu__value">仅本机<van-icon name="arrow" /></span>
         </button>
         <button
-          v-if="!isGroup"
+          v-if="!isGroup && isFriend"
           type="button"
           class="chat-menu__row chat-menu__row--danger"
           @click="emit('action', 'deleteFriend')"
@@ -103,6 +103,8 @@ defineProps({
   avatar: { type: String, default: '' },
   isGroup: { type: Boolean, default: false },
   isAdmin: { type: Boolean, default: false },
+  // 陌生人会话没有搭子关系，菜单里不能出现「删除搭子」
+  isFriend: { type: Boolean, default: true },
   memberCount: { type: Number, default: 0 },
   pinned: { type: Boolean, default: false },
   muted: { type: Boolean, default: false },

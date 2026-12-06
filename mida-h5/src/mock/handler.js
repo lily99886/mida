@@ -887,7 +887,16 @@ export function handleMock(config) {
   }
 
   if (method === 'GET' && url === '/sessions') {
-    return ok(paginate(state.sessions, params))
+    // 陌生人标记和后端同口径：单聊且两人不是搭子（不在 matches 里）才算陌生人。
+    // 这样加完搭子立刻刷新就不带标签，删掉搭子又会变回陌生人。
+    const friendIds = new Set((Array.isArray(state.matches) ? state.matches : FALLBACK_MATCHES)
+      .map((item) => String(item.userId)))
+    const rows = state.sessions.map((item) => {
+      if (Number(item.type) !== 1) return { ...item, stranger: false }
+      const peer = String(item.peerId || item.target?.userId || '')
+      return { ...item, stranger: peer ? !friendIds.has(peer) : false }
+    })
+    return ok(paginate(rows, params))
   }
 
   if (method === 'POST' && url === '/sessions') {

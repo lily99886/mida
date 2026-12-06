@@ -88,11 +88,34 @@ function normalizeSession(item) {
     ...item,
     sessionId: String(item.sessionId),
     type,
+    // 陌生人标记由后端按「有没有搭子关系」算，页面只认布尔值，别把 null/undefined 当好友
+    stranger: item.stranger === true,
+    peerUserId: item.peerUserId == null ? item.peerUserId : String(item.peerUserId),
+    matchId: item.matchId == null ? item.matchId : String(item.matchId),
     title: type === 2 ? '搭子群聊' : '私聊',
     lastActiveTime: toDateTime(item.lastActiveTime),
     updatedAt: toDateTime(item.lastActiveTime || item.updatedAt),
     lastMessageAt: toDateTime(item.lastActiveTime || item.lastMessageAt)
   }
+}
+
+/**
+ * 搭子列表（GET /matches）：后端字段已经是前端要的形状，
+ * 这里只把 ID 统一成字符串、时间统一成 ISO，避免 19 位雪花号在页面比较时出偏差。
+ */
+function normalizeMatch(item) {
+  if (!item || typeof item !== 'object') return item
+  return {
+    ...item,
+    matchId: wiseId(item.matchId),
+    userId: wiseId(item.userId),
+    sessionId: item.sessionId == null || item.sessionId === '' ? '' : wiseId(item.sessionId),
+    createdAt: toDateTime(item.createdAt)
+  }
+}
+
+function wiseId(value) {
+  return value === null || value === undefined ? value : String(value)
 }
 
 function normalizeMessage(item) {
@@ -247,6 +270,21 @@ export function adaptHybridRequest(config) {
     }
     if (path === '/sessions' && method === 'GET') {
       return useV1(config, path, path, 'sessions')
+    }
+    // 二手「聊一聊」：POST /api/v1/sessions 会复用/新建两人单聊。
+    // 这条以前也没映射，请求被前端 Mock 接走，页面只能提示"真实后端暂不支持从商品发起会话"。
+    if (path === '/sessions' && method === 'POST') {
+      return useV1(config, path, path, 'session-create')
+    }
+    // 我的搭子：GET /api/v1/matches。之前漏映射 → 好友列表和消息列表拿到的是 Mock 的
+    // 演示搭子（周舟等），真实搭子反倒被当成"陌生人"。
+    if (path === '/matches' && method === 'GET') {
+      return useV1(config, path, path, 'matches-list', params)
+    }
+    // 删除搭子：DELETE /api/v1/matches/{peerId}。漏映射时 DELETE 落到 Mock，
+    // 真后端 match 行还在 → "删了好友还是好友、还能进私聊"。
+    if (/^\/matches\/[^/]+$/.test(path) && method === 'DELETE') {
+      return useV1(config, path, path, 'plain')
     }
     if (/^\/sessions\/[^/]+$/.test(path) && method === 'GET') {
       return useV1(config, path, path, 'session-detail')
@@ -460,8 +498,12 @@ function adaptV1Response(response) {
     body.data = { ...data, list: data.list.map(normalizeTransfer) }
   } else if (type === 'transfer-detail' && data?.transfer) {
     body.data = { ...data, transfer: normalizeTransfer(data.transfer) }
+  } else if (type === 'session-create' && data) {
+    body.data = { ...data, sessionId: wiseId(data.sessionId) }
   } else if (type === 'sessions' && data?.list) {
     body.data = { ...data, list: data.list.map(normalizeSession) }
+  } else if (type === 'matches-list' && data?.list) {
+    body.data = { ...data, list: data.list.map(normalizeMatch) }
   } else if (type === 'session-detail' && data?.session) {
     body.data = { ...data, session: normalizeSession(data.session) }
   } else if (type === 'messages' && data?.list) {

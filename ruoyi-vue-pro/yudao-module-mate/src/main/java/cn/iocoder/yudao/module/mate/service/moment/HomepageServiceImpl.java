@@ -5,6 +5,7 @@ import cn.iocoder.yudao.module.mate.dal.dataobject.auth.SysUserDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.moment.HomepageConfigDO;
 import cn.iocoder.yudao.module.mate.dal.mysql.moment.HomepageConfigMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.moment.UserFollowMapper;
+import cn.iocoder.yudao.module.mate.dal.mysql.match.MateMatchMapper;
 import cn.iocoder.yudao.module.mate.service.auth.AuthService;
 import cn.iocoder.yudao.module.mate.service.goods.GoodsService;
 import jakarta.annotation.Resource;
@@ -45,6 +46,8 @@ public class HomepageServiceImpl implements HomepageService {
     @Resource
     private UserFollowMapper userFollowMapper;
     @Resource
+    private MateMatchMapper matchMapper;
+    @Resource
     private MomentPostService momentPostService;
     @Resource
     private GoodsService goodsService;
@@ -64,8 +67,12 @@ public class HomepageServiceImpl implements HomepageService {
 
         boolean following = !self && viewerId != null
                 && userFollowMapper.selectByFollowerAndFollowee(viewerId, userId) != null;
+        // friend 是「我」和这个人之间有没有搭子关系，决定主页能不能直接发消息。
+        // 未加搭子时只允许从闲置详情的「聊一聊」发起沟通，主页不能开私聊。
+        boolean friend = !self && viewerId != null && matchMapper.selectByLowHigh(
+                Math.min(viewerId, userId), Math.max(viewerId, userId)) != null;
         return new Homepage(userId, user.getNickname(), user.getAvatarUrl(), user.getAuthLevel(), user.getSchoolId(),
-                userFollowMapper.countFollowing(userId), userFollowMapper.countFollowers(userId), following,
+                userFollowMapper.countFollowing(userId), userFollowMapper.countFollowers(userId), following, friend,
                 toView(homepageConfigMapper.selectByUserId(userId)), posts, goods);
     }
 
