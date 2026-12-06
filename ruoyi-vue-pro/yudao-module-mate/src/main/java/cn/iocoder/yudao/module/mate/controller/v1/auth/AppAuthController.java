@@ -135,7 +135,8 @@ public class AppAuthController {
      */
     public record IdentityRespVO(Boolean verified, String realNameMask, String idCardMask, Long recordId,
                                  java.time.LocalDateTime verifiedAt, java.time.LocalDateTime expireAt,
-                                 Boolean pendingChange, Long pendingRecordId) {}
+                                 Boolean pendingChange, Long pendingRecordId,
+                                 Integer auditStatus, String rejectReason, java.time.LocalDateTime auditTime) {}
 
     @GetMapping("/identity")
     @Operation(summary = "我的实名状态")
@@ -145,7 +146,8 @@ public class AppAuthController {
                 authService.getIdentityStatus(SecurityFrameworkUtils.getLoginUserId());
         return success(new IdentityRespVO(status.verified(), status.realNameMask(), status.idCardMask(),
                 status.recordId(), status.verifiedAt(), status.expireAt(),
-                status.pendingChange(), status.pendingRecordId()));
+                status.pendingChange(), status.pendingRecordId(),
+                status.auditStatus(), status.rejectReason(), status.auditTime()));
     }
 
     // ==================== 密码登录 / 支付密码 ====================

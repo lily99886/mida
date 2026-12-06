@@ -23,14 +23,27 @@
       </div>
     </div>
 
-    <!-- 实名认证（L2）：已认证后只读展示，改要重新审核，和微信实名一致 -->
+    <!-- 实名认证（L2）：通过后这里直接显示「已实名成功」，旁边给「更改实名」入口 -->
     <div class="section">
       <div class="card">
         <div class="card__head">
           <span class="card__title">实名认证</span>
-          <van-tag v-if="identity.verified" type="success" plain>已认证</van-tag>
-          <van-tag v-else-if="identity.pendingChange" type="warning" plain>审核中</van-tag>
-          <van-tag v-else plain>未认证</van-tag>
+          <div class="card__head-actions">
+            <van-tag v-if="identity.verified && !identity.pendingChange" type="success" plain>已实名成功</van-tag>
+            <van-tag v-if="identity.pendingChange" type="warning" plain>审批中</van-tag>
+            <van-tag v-if="Number(identity.auditStatus) === 2" type="danger" plain>已驳回</van-tag>
+            <van-tag v-if="!identity.verified && !identity.pendingChange && Number(identity.auditStatus) !== 2" plain>
+              未认证
+            </van-tag>
+            <span
+              v-if="identity.verified && !editing"
+              class="auth-page__link"
+              :class="{ 'auth-page__link--disabled': identity.pendingChange }"
+              @click="onStartEdit"
+            >
+              更改实名
+            </span>
+          </div>
         </div>
 
         <template v-if="identity.verified && !editing">
@@ -42,30 +55,36 @@
           <div v-if="identity.pendingChange" class="auth-page__notice auth-page__notice--pending">
             <van-icon name="clock-o" />
             <span>
-              新的实名信息已提交，正在人工审核（1-3 个工作日）。审核通过前仍按原实名信息享受权益，
-              期间不能重复提交。
+              新的实名信息已提交（{{ formatTime(identity.auditTime) || '刚刚' }}），正在人工审批。
+              审批通过前仍按原实名信息享受权益，期间不能重复提交。
             </span>
           </div>
-
-          <div class="auth-page__submit">
-            <van-button
-              block
-              round
-              type="primary"
-              plain
-              :disabled="identity.pendingChange"
-              @click="onStartEdit"
-            >
-              {{ identity.pendingChange ? '实名变更审核中' : '修改认证信息' }}
-            </van-button>
+          <div v-else-if="Number(identity.auditStatus) === 2" class="auth-page__notice auth-page__notice--reject">
+            <van-icon name="warning-o" />
+            <span>
+              上次实名变更被驳回{{ identity.auditTime ? `（${formatTime(identity.auditTime)}）` : '' }}：
+              {{ identity.rejectReason || '未填写原因' }}。原实名信息继续有效，可按原因修改后重新提交。
+            </span>
+          </div>
+          <div v-else class="auth-page__notice auth-page__notice--ok">
+            <van-icon name="passed" />
+            <span>实名已通过，可以发布闲置、下单交易。要更换实名请点右上角「更改实名」。</span>
           </div>
           <p class="muted">
             为保障账号安全，实名信息不支持直接修改：提交新信息后进入人工审核，
-            审核通过才生效，审核期间原认证继续有效。
+            审核通过才生效，审核期间原认证继续有效，通过后只保留一条实名记录。
           </p>
         </template>
 
         <template v-else>
+          <div v-if="Number(identity.auditStatus) === 2" class="auth-page__notice auth-page__notice--reject">
+            <van-icon name="warning-o" />
+            <span>
+              上次提交被驳回{{ identity.auditTime ? `（${formatTime(identity.auditTime)}）` : '' }}：
+              {{ identity.rejectReason || '未填写原因' }}。按原因修正后重新提交，提交后回到「审批中」，
+              旧驳回原因会被清除。
+            </span>
+          </div>
           <div v-if="editing" class="auth-page__notice auth-page__notice--warn">
             <van-icon name="warning-o" />
             <span>
@@ -104,7 +123,8 @@
         <div class="card__head">
           <span class="card__title">学生认证</span>
           <van-tag v-if="schoolPassed" type="success" plain>已认证</van-tag>
-          <van-tag v-else-if="schoolPending" type="warning" plain>审核中</van-tag>
+          <van-tag v-else-if="schoolPending" type="warning" plain>审批中</van-tag>
+          <van-tag v-else-if="schoolRejected" type="danger" plain>已驳回</van-tag>
           <van-tag v-else plain>未认证</van-tag>
         </div>
 
@@ -118,7 +138,14 @@
         <template v-else>
           <div v-if="schoolPending" class="auth-page__notice auth-page__notice--pending">
             <van-icon name="clock-o" />
-            <span>学籍报告已提交，等待人工审核，通过后自动升级为 L3。</span>
+            <span>学籍报告已提交，等待人工审批，通过后自动升级为 L3。</span>
+          </div>
+          <div v-else-if="schoolRejected" class="auth-page__notice auth-page__notice--reject">
+            <van-icon name="warning-o" />
+            <span>
+              上次学生认证被驳回{{ schoolLatest?.auditTime ? `（${formatTime(schoolLatest.auditTime)}）` : '' }}：
+              {{ schoolLatest?.rejectReason || '未填写原因' }}。修正报告编号后可重新提交。
+            </span>
           </div>
           <van-field
             v-model="schoolForm.reportNo"
@@ -156,6 +183,10 @@
             {{ item.realNameMask || '—' }} · {{ item.idCardMask || '—' }}
           </div>
           <div v-if="item.reportNo" class="muted auth-page__record-line">学籍报告 {{ item.reportNo }}</div>
+          <div v-if="item.auditTime" class="muted auth-page__record-line">审批时间 {{ formatTime(item.auditTime) }}</div>
+          <div v-if="item.rejectReason" class="auth-page__record-reject">
+            驳回原因：{{ item.rejectReason }}
+          </div>
         </div>
         <div v-if="hasMore" class="auth-page__refresh">
           <van-button size="small" plain type="primary" :loading="loadingMore" @click="loadMore">查看更多</van-button>
@@ -200,6 +231,14 @@ const schoolRecord = computed(
 const schoolPassed = computed(() => Boolean(schoolRecord.value))
 const schoolPending = computed(() =>
   records.value.some((item) => Number(item.authType) === 2 && Number(item.verifyResult) === 3)
+)
+// 最近一条学生认证记录：用于展示驳回原因与审批时间
+const schoolLatest = computed(() => records.value.find((item) => Number(item.authType) === 2) || null)
+const schoolRejected = computed(() =>
+  Boolean(schoolLatest.value)
+  && Number(schoolLatest.value.verifyResult) === 2
+  && !schoolPassed.value
+  && !schoolPending.value
 )
 
 function formatTime(value) {
@@ -293,6 +332,11 @@ async function loadMore() {
 }
 
 function onStartEdit() {
+  // 变更还在人工审核时不允许再提一次，否则会叠出多条待审记录
+  if (identity.value.pendingChange) {
+    showToast('实名变更审核中，通过后才能再次更改')
+    return
+  }
   editing.value = true
   realNameForm.realName = ''
   realNameForm.idCard = ''
@@ -322,9 +366,9 @@ async function onSubmitRealName() {
     await load()
     await userStore.fetchProfile(true)
     if (wasEditing && identity.value.pendingChange) {
-      showSuccessToast('变更已提交，等待人工审核')
+      showSuccessToast('变更已提交，等待人工审批')
     } else {
-      showSuccessToast(identity.value.verified ? '实名认证已通过' : '提交成功')
+      showSuccessToast('已提交，等待人工审批')
     }
   } catch (e) {
     showToast(e.message)
@@ -349,7 +393,7 @@ async function onSubmitSchool() {
     schoolForm.reportNo = ''
     await load()
     await userStore.fetchProfile(true)
-    showSuccessToast('已提交，等待人工审核')
+    showSuccessToast('已提交，等待人工审批')
   } catch (e) {
     showToast(e.message)
   } finally {
@@ -404,6 +448,21 @@ onMounted(() => {
   margin-bottom: 6px;
 }
 
+.card__head-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.auth-page__link {
+  font-size: 13px;
+  color: var(--mida-primary);
+}
+
+.auth-page__link--disabled {
+  color: #c9cdd4;
+}
+
 .card__title {
   font-size: 15px;
   font-weight: 600;
@@ -446,8 +505,26 @@ onMounted(() => {
 }
 
 .auth-page__notice--pending {
+  background: #fffbe6;
+  color: #ad6800;
+}
+
+.auth-page__notice--reject {
   background: #fff1f0;
-  color: #c4372a;
+  color: #cf1322;
+  border: 1px solid #ffccc7;
+}
+
+.auth-page__record-reject {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #cf1322;
+}
+
+.auth-page__notice--ok {
+  background: #eefaf1;
+  color: #1f7a3d;
 }
 
 .auth-page__record {

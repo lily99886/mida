@@ -1,4 +1,4 @@
-import { get, patch, post } from './request'
+import { get, patch, post, put } from './request'
 
 // 二手市场直连后端 /goods 与 /goods-orders（后端为唯一定义方）。
 // 页面用的是"UI 状态"（1在售/2已售出/3已下架、订单1待付款…5已取消），
@@ -39,6 +39,10 @@ function normalizeItem(goods) {
     imageUrl: images[0] || '',
     status: ITEM_STATUS[Number(goods.status)] ?? 1,
     rawStatus: Number(goods.status),
+    // 审批状态：0待审批 1已通过 2已驳回。老数据没有该字段时按已通过处理
+    auditStatus: goods.auditStatus === null || goods.auditStatus === undefined ? 1 : Number(goods.auditStatus),
+    rejectReason: goods.rejectReason || '',
+    auditTime: toDateTime(goods.auditTime),
     viewCount: Number(goods.viewCount || 0),
     createdAt: toDateTime(goods.createTime)
   }
@@ -74,8 +78,15 @@ function toPage(page) {
 export function listSecondhandItems({ cursor, size = 10, category, keyword, cityCode, sort, mine } = {}) {
   const params = { cursor: cursor || undefined, size, keyword, cityCode }
   if (category) params.category = category
-  // 后端排序值：latest / price_asc / price_desc（前端传 low/high 也接受）
-  if (sort) params.sort = { low: 'price_asc', high: 'price_desc' }[sort] || sort
+  // 后端排序值：latest / priceAsc / priceDesc（驼峰）；页面用 low/high，历史别名也一并兼容
+  if (sort) {
+    params.sort = {
+      low: 'priceAsc',
+      high: 'priceDesc',
+      price_asc: 'priceAsc',
+      price_desc: 'priceDesc'
+    }[sort] || sort
+  }
   if (mine) params.mine = 1
   return get('/goods', params).then(toPage)
 }
@@ -114,7 +125,50 @@ export function createSecondhandItem(payload) {
       images
     },
     { idempotent: true, idempotencySignature: `secondhand-item ${payload.title} ${payload.price}` }
-  ).then((data) => ({ itemId: String(data.goodsId), goodsId: String(data.goodsId), status: 1 }))
+  ).then((data) => {
+    // 与 getSecondhandItem 保持同一形态（都带 item），页面里 result.item.itemId 和
+    // result.itemId 两种读法都能用；后端 status 是 0=在售，页面统一成 1。
+    const itemId = String(data?.goodsId ?? '')
+    const status = ITEM_STATUS[Number(data?.status)] ?? 1
+    const auditStatus = data?.auditStatus === null || data?.auditStatus === undefined ? 0 : Number(data.auditStatus)
+    return {
+      item: { itemId, goodsId: itemId, status, auditStatus },
+      itemId,
+      goodsId: itemId,
+      status,
+      auditStatus
+    }
+  })
+}
+
+/**
+ * 修改被驳回/待审批的闲置并重新提交审批。
+ * 后端 PUT /goods/{id} 会把审批状态拉回"待审批"并清空旧驳回原因；
+ * 已通过的闲置不允许走这里（要改先下架重新发布）。
+ */
+export function updateSecondhandItemContent(itemId, payload) {
+  const images = Array.isArray(payload.images) && payload.images.length
+    ? payload.images
+    : payload.imageUrl
+      ? [payload.imageUrl]
+      : []
+  return put(
+    `/goods/${itemId}`,
+    {
+      title: payload.title,
+      category: payload.category,
+      price: Number(payload.price),
+      originalPrice: payload.originalPrice ? Number(payload.originalPrice) : null,
+      condition: payload.condition || null,
+      cityCode: payload.cityCode || null,
+      description: payload.description || '',
+      images
+    },
+    { idempotent: true, idempotencySignature: `secondhand-update ${itemId} ${payload.title} ${payload.price}` }
+  ).then((data) => ({
+    itemId: String(data?.goodsId ?? itemId),
+    auditStatus: data?.auditStatus === null || data?.auditStatus === undefined ? 0 : Number(data.auditStatus)
+  }))
 }
 
 /** 只支持"下架"：后端没有重新上架接口，status=1 由页面提示改走重新发布 */

@@ -2,6 +2,7 @@ package cn.iocoder.yudao.module.mate.dal.dataobject.auth;
 
 import cn.iocoder.yudao.framework.mybatis.core.dataobject.BaseDO;
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.*;
@@ -43,4 +44,10 @@ public class AuthRecordDO extends BaseDO {
     private LocalDateTime expireAt;
     /** 人工审核操作人 */
     private String operator;
+    /** 审批驳回原因：来自统一审批单，不落本表，只用于回显 */
+    @TableField(exist = false)
+    private String rejectReason;
+    /** 审批时间：来自统一审批单，不落本表，只用于回显 */
+    @TableField(exist = false)
+    private LocalDateTime auditTime;
 }

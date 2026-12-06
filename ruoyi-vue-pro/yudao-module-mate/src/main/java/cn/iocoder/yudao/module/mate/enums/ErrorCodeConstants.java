@@ -48,6 +48,7 @@ public interface ErrorCodeConstants {
     ErrorCode AUTH_PASSWORD_INVALID = new ErrorCode(1001009, "手机号或密码错误");
     ErrorCode AUTH_PASSWORD_NOT_SET = new ErrorCode(1001010, "该账号未设置登录密码，请先用验证码登录");
     ErrorCode AUTH_IDENTITY_CHANGE_PENDING = new ErrorCode(1001011, "实名变更正在审核中，请等待审核结果");
+    ErrorCode AUTH_CERT_PENDING = new ErrorCode(1001012, "认证正在审核中，请等待审核结果");
 
     // ========== M2 匹配 ==========
     ErrorCode DEMAND_NOT_EXISTS = new ErrorCode(1002001, "搭子需求单不存在");
@@ -64,4 +65,9 @@ public interface ErrorCodeConstants {
     ErrorCode REPORT_NOT_EXISTS = new ErrorCode(1006001, "举报工单不存在");
     ErrorCode REPORT_TARGET_NOT_EXISTS = new ErrorCode(1006002, "举报目标不存在");
     ErrorCode FILE_INVALID = new ErrorCode(1006003, "文件不合法：仅支持 jpg/png/gif/webp，且单张不超过 5MB");
+
+    // ========== 统一审批 1008001-1008003 ==========
+    ErrorCode AUDIT_TASK_NOT_EXISTS = new ErrorCode(1008001, "审批单不存在");
+    ErrorCode AUDIT_REASON_REQUIRED = new ErrorCode(1008002, "驳回时必须填写驳回原因");
+    ErrorCode AUDIT_BIZ_TYPE_INVALID = new ErrorCode(1008003, "不支持的审批业务类型");
 }

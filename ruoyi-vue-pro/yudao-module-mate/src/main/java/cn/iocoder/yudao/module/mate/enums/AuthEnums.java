@@ -8,7 +8,7 @@ import lombok.Getter;
  */
 public final class AuthEnums {
 
-    /** 认证等级：L1 手机号 / L2 实名 / L3 学校（解锁卖二手）。L4 活体一期不做。 */
+    /** 认证等级：L1 手机号 / L2 实名（通过即可卖二手）/ L3 学校（学生身份加信）。L4 活体一期不做。 */
     @Getter
     @AllArgsConstructor
     public enum AuthLevel {

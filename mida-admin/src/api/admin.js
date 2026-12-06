@@ -29,6 +29,16 @@ export function reviewAuthRecord(data) {
   return adminHttp.put('/mate/auth-record/review', data)
 }
 
+/** 闲置发布审批队列：auditStatus 0待审批 / 1已通过 / 2已驳回 */
+export function pageGoodsReview(params) {
+  return adminHttp.get('/mate/goods/review/page', { params })
+}
+
+/** 审批闲置：action=1 通过（对外可见）/ 2 驳回（必须带 reason） */
+export function reviewGoods(data) {
+  return adminHttp.put('/mate/goods/review', data)
+}
+
 export function pageReports(params) {
   return adminHttp.get('/mate/risk/report/page', { params })
 }

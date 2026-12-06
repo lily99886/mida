@@ -17,8 +17,22 @@ public interface GoodsService {
 
     CursorPage<GoodsItem> list(ListCmd cmd);
 
-    /** 详情（会累加浏览量） */
-    GoodsItem get(Long goodsId);
+    /** 详情（会累加浏览量）；viewerId 为空表示内部调用，不做可见性过滤 */
+    GoodsItem get(Long goodsId, Long viewerId);
+
+    /** 内部详情：审批/统计等场景不关心浏览者 */
+    default GoodsItem get(Long goodsId) {
+        return get(goodsId, null);
+    }
+
+    /**
+     * 修改被驳回/待审批的闲置，并回到待审批。
+     * 已通过的闲置不允许直接改（避免绕过审批改标题/价格），要改请下架后重新发布。
+     */
+    Long update(Long sellerId, Long goodsId, PublishCmd cmd);
+
+    /** 管理端审批：action=1 通过（对外可见）/ 2 驳回（必填原因） */
+    void review(Long goodsId, Integer action, String reason, Long auditorId, String auditorName);
 
     Integer offShelf(Long sellerId, Long goodsId);
 
@@ -63,7 +77,8 @@ public interface GoodsService {
 
     record GoodsItem(Long goodsId, Long sellerId, String title, String category, BigDecimal price,
                      BigDecimal originalPrice, String itemCondition, String cityCode, String description,
-                     List<String> images, Integer status, Integer viewCount, LocalDateTime createTime) {
+                     List<String> images, Integer status, Integer auditStatus, String rejectReason,
+                     LocalDateTime auditTime, Integer viewCount, LocalDateTime createTime) {
     }
 
     record OrderResult(String orderNo, Integer status, BigDecimal amount, LocalDateTime payDeadline) {

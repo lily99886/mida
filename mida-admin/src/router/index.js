@@ -27,6 +27,12 @@ const routes = [
         meta: { title: '认证审核' }
       },
       {
+        path: 'goods-review',
+        name: 'goodsReview',
+        component: () => import('@/views/GoodsReview.vue'),
+        meta: { title: '闲置审核' }
+      },
+      {
         path: 'content-review',
         name: 'contentReview',
         component: () => import('@/views/ContentReview.vue'),

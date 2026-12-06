@@ -38,6 +38,7 @@ const routes = [
   { path: '/profile', name: 'profile', component: () => import('@/views/Profile.vue'), meta: { level: 1 } },
   { path: '/profile/edit', name: 'profileEdit', component: () => import('@/views/ProfileEdit.vue'), meta: { level: 1 } },
   { path: '/security', name: 'security', component: () => import('@/views/Security.vue'), meta: { level: 1 } },
+  { path: '/my/applications', name: 'myApplications', component: () => import('@/views/MyApplications.vue'), meta: { level: 1 } },
   { path: '/credit', name: 'credit', component: () => import('@/views/CreditReport.vue'), meta: { level: 1 } },
   { path: '/:pathMatch(.*)*', redirect: '/plaza' }
 ]
@@ -55,12 +56,17 @@ router.beforeEach(async (to) => {
 
   const requiredLevel = Number(to.meta.level || 1)
   const userStore = useUserStore()
-  try {
-    await userStore.fetchProfile()
-  } catch (e) {
-    return { name: 'login', query: { redirect: to.fullPath } }
+  // 首次进入必须先拿到 profile（昵称、等级都靠它）；之后 ensureLevel 只在等级不足时再刷一次
+  if (!userStore.loaded) {
+    try {
+      await userStore.fetchProfile()
+    } catch (e) {
+      return { name: 'login', query: { redirect: to.fullPath } }
+    }
   }
-  if (userStore.authLevel < requiredLevel) {
+  // 缓存等级不足时强制刷新一次再判：否则管理员刚审核通过、profile 还停在审核前，
+  // 进 /market/publish 会被误拦回认证中心。
+  if (!(await userStore.ensureLevel(requiredLevel))) {
     showToast('认证等级不足，请先完成认证')
     return { name: 'authCenter', query: { from: to.fullPath } }
   }

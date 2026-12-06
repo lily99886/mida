@@ -4,7 +4,8 @@
       <div>
         <div class="panel-title">认证审核台</div>
         <div class="panel-desc">
-          实名认证自动通过；学籍认证转人工。审核通过会升级用户等级并写入学籍学校，驳回只改记录结论。
+          实名与学籍都先进入「待审批」：通过才升级等级、认证才生效；驳回必须填写原因，
+          用户可在认证中心看到原因并修改重提，重提后回到待审批并清除旧原因。
         </div>
       </div>
       <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
@@ -45,6 +46,12 @@
       </el-table-column>
       <el-table-column label="提交时间" width="160">
         <template #default="{ row }">{{ formatDateTime(row.createTime) }}</template>
+      </el-table-column>
+      <el-table-column label="审批时间" width="160">
+        <template #default="{ row }">{{ formatDateTime(row.auditTime) || '—' }}</template>
+      </el-table-column>
+      <el-table-column label="驳回原因" min-width="160" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.rejectReason || '—' }}</template>
       </el-table-column>
       <el-table-column label="状态" width="100">
         <template #default="{ row }">
@@ -104,25 +111,27 @@
                 </el-tag>
               </el-descriptions-item>
               <el-descriptions-item label="提交时间">{{ formatDateTime(selected.createTime) }}</el-descriptions-item>
+              <el-descriptions-item label="审批时间">{{ formatDateTime(selected.auditTime) || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="驳回原因">{{ selected.rejectReason || '—' }}</el-descriptions-item>
             </el-descriptions>
 
             <div v-if="selected.verifyResult === 3" class="review-form">
               <div class="panel-title" style="font-size: 14px; margin-bottom: 4px">人工审核</div>
               <div class="panel-desc" style="margin-bottom: 14px">
-                学籍认证通过时，建议填写学校 ID；驳回原因当前后端仅接收、不落库。
+                学籍认证通过时，建议填写学校 ID；驳回必须写原因，用户会在认证中心看到它。
               </div>
               <el-form label-position="top">
                 <el-form-item v-if="selected.authType === 2" label="学校 ID（可选）">
                   <el-input-number v-model="reviewForm.schoolId" :min="1" :controls="false" style="width: 100%" placeholder="例如 10001" />
                 </el-form-item>
-                <el-form-item label="审核备注 / 驳回原因">
+                <el-form-item label="驳回原因（驳回必填）">
                   <el-input
                     v-model="reviewForm.reason"
                     type="textarea"
                     :rows="3"
-                    maxlength="120"
+                    maxlength="200"
                     show-word-limit
-                    placeholder="写清材料问题，便于后续追溯"
+                    placeholder="例如：学籍报告编号与姓名不一致，请重新提交"
                   />
                 </el-form-item>
               </el-form>

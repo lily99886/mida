@@ -2,14 +2,18 @@ package cn.iocoder.yudao.module.mate.service.goods;
 
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.crypto.digest.DigestUtil;
+import cn.iocoder.yudao.module.mate.dal.dataobject.audit.AuditTaskDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.goods.GoodsItemDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.goods.GoodsOrderDO;
 import cn.iocoder.yudao.module.mate.dal.mysql.goods.GoodsItemMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.goods.GoodsOrderMapper;
+import cn.iocoder.yudao.module.mate.enums.audit.AuditBizTypeEnum;
+import cn.iocoder.yudao.module.mate.enums.audit.AuditStatusEnum;
 import cn.iocoder.yudao.module.mate.enums.goods.GoodsOrderStatusEnum;
 import cn.iocoder.yudao.module.mate.enums.goods.GoodsStatusEnum;
 import cn.iocoder.yudao.module.mate.event.GoodsSoldEvent;
 import cn.iocoder.yudao.module.mate.framework.web.CursorPage;
+import cn.iocoder.yudao.module.mate.service.audit.AuditService;
 import cn.iocoder.yudao.module.mate.service.auth.AuthService;
 import cn.iocoder.yudao.module.mate.service.risk.SensitiveWordService;
 import jakarta.annotation.Resource;
@@ -23,7 +27,9 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -67,12 +73,15 @@ public class GoodsServiceImpl implements GoodsService {
     @Resource
     private SensitiveWordService sensitiveWordService;
     @Resource
+    private AuditService auditService;
+    @Resource
     private ApplicationEventPublisher eventPublisher;
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public Long publish(Long sellerId, PublishCmd cmd) {
-        // 挂售需 L3；服务层再守一道，防止内部调用绕过 Controller 切面
-        assertLevel(sellerId, 3);
+        // 挂售需 L2（实名通过即可发布）；服务层再守一道，防止内部调用绕过 Controller 切面
+        assertLevel(sellerId, 2);
         validatePublish(cmd);
         assertContentPass(cmd.title());
         assertContentPass(cmd.description());
@@ -90,10 +99,14 @@ public class GoodsServiceImpl implements GoodsService {
                 // 没传图也要能发：卡片降级为纯文字展示，不因为没有图就拒发
                 .images(cmd.images() == null ? List.of() : cmd.images())
                 .status(GoodsStatusEnum.ON_SALE.getStatus())
+                // 发布即待审批：审批通过前不出现在列表/详情，也不能被下单
+                .auditStatus(AuditStatusEnum.PENDING.getStatus())
                 .viewCount(0)
                 .version(0)
                 .build();
         goodsItemMapper.insert(goods);
+        auditService.submit(AuditBizTypeEnum.GOODS.getType(), goods.getGoodsId(), sellerId,
+                "闲置：" + goods.getTitle(), summaryOf(goods));
         return goods.getGoodsId();
     }
 
@@ -139,22 +152,95 @@ public class GoodsServiceImpl implements GoodsService {
                     ? last.getPrice().toPlainString() + "_" + last.getGoodsId()
                     : String.valueOf(last.getGoodsId());
         }
-        return new CursorPage<>(rows.stream().map(this::toItem).toList(), nextCursor, hasMore);
+        return new CursorPage<>(toItems(rows), nextCursor, hasMore);
     }
 
     @Override
-    public GoodsItem get(Long goodsId) {
+    public GoodsItem get(Long goodsId, Long viewerId) {
         GoodsItemDO goods = goodsItemMapper.selectById(goodsId);
         if (goods == null) {
             throw exception(RESOURCE_OWNER_MISMATCH);
         }
-        // 浏览量失败不影响详情返回：统计是旁路，不该把正常浏览打成 500
-        try {
-            goodsItemMapper.incrementView(goodsId);
-        } catch (RuntimeException ignored) {
-            // ignore
+        boolean approved = Objects.equals(goods.getAuditStatus(), AuditStatusEnum.APPROVED.getStatus());
+        // 审批通过前对外不可见：他人访问待审批/已驳回的商品按"资源不存在"处理，不泄露存在性
+        if (!approved && !Objects.equals(goods.getSellerId(), viewerId)) {
+            throw exception(RESOURCE_OWNER_MISMATCH);
         }
-        return toItem(goods);
+        if (approved) {
+            // 浏览量失败不影响详情返回：统计是旁路，不该把正常浏览打成 500
+            try {
+                goodsItemMapper.incrementView(goodsId);
+            } catch (RuntimeException ignored) {
+                // ignore
+            }
+        }
+        return toItems(List.of(goods)).get(0);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Long update(Long sellerId, Long goodsId, PublishCmd cmd) {
+        assertLevel(sellerId, 2);
+        validatePublish(cmd);
+        assertContentPass(cmd.title());
+        assertContentPass(cmd.description());
+        GoodsItemDO goods = goodsItemMapper.selectById(goodsId);
+        if (goods == null || !Objects.equals(goods.getSellerId(), sellerId)) {
+            throw exception(RESOURCE_OWNER_MISMATCH);
+        }
+        if (!Objects.equals(goods.getStatus(), GoodsStatusEnum.ON_SALE.getStatus())) {
+            throw exception(RESOURCE_STATUS_INVALID); // 已锁定/售出/下架的不能改
+        }
+        if (Objects.equals(goods.getAuditStatus(), AuditStatusEnum.APPROVED.getStatus())) {
+            throw exception(RESOURCE_STATUS_INVALID); // 已通过的要改请下架后重新发布
+        }
+        GoodsItemDO update = GoodsItemDO.builder()
+                .goodsId(goodsId)
+                .title(cmd.title())
+                .category(cmd.category())
+                .price(cmd.price().setScale(2, RoundingMode.HALF_UP))
+                .originalPrice(cmd.originalPrice() == null ? null
+                        : cmd.originalPrice().setScale(2, RoundingMode.HALF_UP))
+                .itemCondition(cmd.itemCondition())
+                .cityCode(cmd.cityCode())
+                .description(cmd.description())
+                .images(cmd.images() == null ? List.of() : cmd.images())
+                .auditStatus(AuditStatusEnum.PENDING.getStatus())
+                .build();
+        goodsItemMapper.updateById(update);
+        String title = "闲置：" + cmd.title();
+        String detail = summaryOf(update);
+        if (Objects.equals(goods.getAuditStatus(), AuditStatusEnum.REJECTED.getStatus())) {
+            // 驳回后修改重提：审批单回到待审批，旧驳回原因/审批时间一并清空
+            auditService.resubmitByBiz(AuditBizTypeEnum.GOODS.getType(), goodsId);
+        }
+        auditService.updateSummary(AuditBizTypeEnum.GOODS.getType(), goodsId, title, detail);
+        return goodsId;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void review(Long goodsId, Integer action, String reason, Long auditorId, String auditorName) {
+        if (action == null || (action != 1 && action != 2)) {
+            throw exception(PARAM_INVALID);
+        }
+        GoodsItemDO goods = goodsItemMapper.selectById(goodsId);
+        if (goods == null) {
+            throw exception(RESOURCE_OWNER_MISMATCH);
+        }
+        if (!Objects.equals(goods.getAuditStatus(), AuditStatusEnum.PENDING.getStatus())) {
+            throw exception(RESOURCE_STATUS_INVALID); // 只能审批待审批的，重复审批/已驳回重审都不允许
+        }
+        if (action == 1) {
+            auditService.approveByBiz(AuditBizTypeEnum.GOODS.getType(), goodsId, auditorId, auditorName);
+        } else {
+            auditService.rejectByBiz(AuditBizTypeEnum.GOODS.getType(), goodsId, reason, auditorId, auditorName);
+        }
+        GoodsItemDO update = new GoodsItemDO();
+        update.setGoodsId(goodsId);
+        update.setAuditStatus(action == 1 ? AuditStatusEnum.APPROVED.getStatus()
+                : AuditStatusEnum.REJECTED.getStatus());
+        goodsItemMapper.updateById(update);
     }
 
     @Override
@@ -203,6 +289,10 @@ public class GoodsServiceImpl implements GoodsService {
         }
         if (Objects.equals(goods.getSellerId(), buyerId)) {
             throw exception(RESOURCE_OWNER_MISMATCH);
+        }
+        // 审批通过前不能下单：商品可能还没对外展示，不能先锁走再等审核
+        if (!Objects.equals(goods.getAuditStatus(), AuditStatusEnum.APPROVED.getStatus())) {
+            throw exception(RESOURCE_STATUS_INVALID);
         }
         String orderNo = buildOrderNo(buyerId, idempotencyKey);
         GoodsOrderDO existing = goodsOrderMapper.selectByNo(orderNo);
@@ -399,7 +489,7 @@ public class GoodsServiceImpl implements GoodsService {
     @Override
     public List<GoodsItem> listOnSaleBySeller(Long sellerId, int limit) {
         int pageSize = limit <= 0 ? 10 : Math.min(limit, MAX_PAGE_SIZE);
-        return goodsItemMapper.selectOnSaleBySeller(sellerId, pageSize).stream().map(this::toItem).toList();
+        return toItems(goodsItemMapper.selectOnSaleBySeller(sellerId, pageSize));
     }
 
     private void assertLevel(Long userId, int required) {
@@ -452,11 +542,27 @@ public class GoodsServiceImpl implements GoodsService {
         }
     }
 
-    private GoodsItem toItem(GoodsItemDO goods) {
-        return new GoodsItem(goods.getGoodsId(), goods.getSellerId(), goods.getTitle(), goods.getCategory(),
-                goods.getPrice(), goods.getOriginalPrice(), goods.getItemCondition(), goods.getCityCode(),
-                goods.getDescription(), goods.getImages(), goods.getStatus(), goods.getViewCount(),
-                goods.getCreateTime());
+    /** 审批摘要：只放标题/分类/价格这类可公开信息，管理端不必再回查业务表 */
+    private String summaryOf(GoodsItemDO goods) {
+        return StrUtil.format("{} · {} · ¥{}", goods.getCategory(), goods.getItemCondition(), goods.getPrice());
+    }
+
+    private List<GoodsItem> toItems(List<GoodsItemDO> rows) {
+        Set<Long> needAudit = rows.stream()
+                .filter(g -> !Objects.equals(g.getAuditStatus(), AuditStatusEnum.APPROVED.getStatus()))
+                .map(GoodsItemDO::getGoodsId)
+                .collect(java.util.stream.Collectors.toSet());
+        Map<Long, AuditTaskDO> tasks = needAudit.isEmpty() ? new HashMap<>()
+                : auditService.mapByBiz(AuditBizTypeEnum.GOODS.getType(), needAudit);
+        return rows.stream().map(g -> {
+            AuditTaskDO task = tasks.get(g.getGoodsId());
+            return new GoodsItem(g.getGoodsId(), g.getSellerId(), g.getTitle(), g.getCategory(),
+                    g.getPrice(), g.getOriginalPrice(), g.getItemCondition(), g.getCityCode(),
+                    g.getDescription(), g.getImages(), g.getStatus(), g.getAuditStatus(),
+                    task == null ? null : task.getRejectReason(),
+                    task == null ? null : task.getAuditTime(),
+                    g.getViewCount(), g.getCreateTime());
+        }).toList();
     }
 
     private OrderResult toResult(GoodsOrderDO order) {

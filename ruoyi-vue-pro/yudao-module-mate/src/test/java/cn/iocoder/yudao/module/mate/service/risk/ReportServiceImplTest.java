@@ -19,6 +19,7 @@ import cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskBlacklistMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskDispositionMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskReportMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.trade.WalletTransferMapper;
+import cn.iocoder.yudao.module.mate.service.audit.AuditService;
 import cn.iocoder.yudao.module.mate.service.goods.GoodsService;
 import cn.iocoder.yudao.module.mate.service.match.DemandService;
 import cn.iocoder.yudao.module.mate.service.moment.MomentPostService;
@@ -71,6 +72,8 @@ class ReportServiceImplTest {
     private WalletTransferMapper walletTransferMapper;
     @Mock
     private CreditService creditService;
+    @Mock
+    private AuditService auditService;
 
     @InjectMocks
     private ReportServiceImpl reportService;

@@ -4,7 +4,8 @@
       <div>
         <div class="panel-title">举报工单</div>
         <div class="panel-desc">
-          待受理工单 24 小时内处置。查实时如果举报对象是用户，后端会自动把该用户加入黑名单。
+          举报提交后进入「待审批」：审批通过才处置（用户拉黑 / 内容下架 / 扣信用分），
+          驳回必须填写原因，举报人可在「我的申请」里看到审批状态与原因。
         </div>
       </div>
       <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
@@ -51,6 +52,12 @@
         <template #default="{ row }">
           <span :class="{ overdue: isOverdue(row) }">{{ formatDateTime(row.deadlineAt) }}</span>
         </template>
+      </el-table-column>
+      <el-table-column label="审批时间" width="160">
+        <template #default="{ row }">{{ formatDateTime(row.auditTime) || '—' }}</template>
+      </el-table-column>
+      <el-table-column label="驳回原因" min-width="150" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.rejectReason || '—' }}</template>
       </el-table-column>
       <el-table-column label="状态" width="100">
         <template #default="{ row }">
@@ -117,11 +124,28 @@
               <el-descriptions-item label="当前状态">
                 <el-tag :type="reportTag(selected.status).type" effect="plain">{{ reportTag(selected.status).text }}</el-tag>
               </el-descriptions-item>
+              <el-descriptions-item label="审批时间">{{ formatDateTime(selected.auditTime) || '—' }}</el-descriptions-item>
+              <el-descriptions-item label="驳回原因">{{ selected.rejectReason || '—' }}</el-descriptions-item>
             </el-descriptions>
 
-            <div v-if="selected.status !== 2 && selected.status !== 3" class="drawer-actions">
-              <el-button type="danger" plain :loading="reviewing === 2" @click="review(2)">驳回举报</el-button>
-              <el-button type="primary" :loading="reviewing === 1" @click="review(1)">查实处置</el-button>
+            <div v-if="selected.status !== 2 && selected.status !== 3" class="review-form">
+              <div class="panel-title" style="font-size: 14px; margin-bottom: 8px">审批动作</div>
+              <el-form label-position="top">
+                <el-form-item label="驳回原因（驳回必填）">
+                  <el-input
+                    v-model="reviewForm.reason"
+                    type="textarea"
+                    :rows="3"
+                    maxlength="200"
+                    show-word-limit
+                    placeholder="例如：证据不足，无法确认违规；或举报对象与描述不符"
+                  />
+                </el-form-item>
+              </el-form>
+              <div class="drawer-actions">
+                <el-button type="danger" plain :loading="reviewing === 2" @click="review(2)">驳回举报</el-button>
+                <el-button type="primary" :loading="reviewing === 1" @click="review(1)">通过并处置</el-button>
+              </div>
             </div>
             <el-alert
               v-else
@@ -139,7 +163,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import { pageReports, reviewReport } from '@/api/admin'
@@ -155,6 +179,7 @@ const statusFilter = ref('0')
 const drawerVisible = ref(false)
 const selected = ref(null)
 const reviewing = ref(0)
+const reviewForm = reactive({ reason: '' })
 
 function targetTypeText(type) {
   return { 1: '用户', 2: '需求/动态', 3: '会话', 4: '转账', 5: '二手商品' }[type] || '其他'
@@ -213,11 +238,16 @@ function onSizeChange() {
 
 function openDetail(row) {
   selected.value = row
+  reviewForm.reason = ''
   drawerVisible.value = true
 }
 
 async function review(action) {
   if (!selected.value || reviewing.value) return
+  if (action === 2 && !reviewForm.reason.trim()) {
+    ElMessage.warning('驳回必须填写原因，举报人会在「我的申请」里看到')
+    return
+  }
   const word = action === 1 ? '查实处置' : '驳回'
   const tip = action === 1 && selected.value.targetType === 1
     ? '该举报对象是用户，处置后会自动拉黑该用户。'
@@ -229,7 +259,11 @@ async function review(action) {
 
   reviewing.value = action
   try {
-    await reviewReport({ reportId: selected.value.reportId, action })
+    await reviewReport({
+      reportId: selected.value.reportId,
+      action,
+      reason: reviewForm.reason.trim() || undefined
+    })
     ElMessage.success(`已${word}`)
     drawerVisible.value = false
     await load()
@@ -244,6 +278,12 @@ onMounted(load)
 </script>
 
 <style scoped>
+.review-form {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
 .overdue {
   color: var(--danger);
   font-weight: 600;

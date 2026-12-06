@@ -6,6 +6,8 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.mate.dal.dataobject.auth.AuthRecordDO;
 import cn.iocoder.yudao.module.mate.dal.mysql.auth.AuthRecordMapper;
+import cn.iocoder.yudao.module.mate.enums.audit.AuditBizTypeEnum;
+import cn.iocoder.yudao.module.mate.service.audit.AuditService;
 import cn.iocoder.yudao.module.mate.service.auth.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -40,6 +42,8 @@ public class AdminAuthRecordController {
     private AuthService authService;
     @Resource
     private AuthRecordMapper authRecordMapper;
+    @Resource
+    private AuditService auditService;
 
     @Schema(name = "AdminAuthRecordReviewReqVO")
     public record ReviewReqVO(@NotNull Long recordId, @NotNull Integer action, String reason, Integer schoolId) {}
@@ -49,7 +53,18 @@ public class AdminAuthRecordController {
     @PreAuthorize("@ss.hasPermission('mate:auth-record:query')")
     public CommonResult<PageResult<AuthRecordDO>> page(@Valid PageParam pageParam,
                                                        @RequestParam(value = "verifyResult", required = false) Integer verifyResult) {
-        return success(authRecordMapper.selectPage(pageParam, verifyResult));
+        PageResult<AuthRecordDO> page = authRecordMapper.selectPage(pageParam, verifyResult);
+        // 审批时间与驳回原因存在统一审批单里，按当前页批量补齐，管理端表格直接展示
+        var tasks = auditService.mapByBiz(AuditBizTypeEnum.AUTH.getType(),
+                page.getList().stream().map(AuthRecordDO::getRecordId).toList());
+        for (AuthRecordDO row : page.getList()) {
+            var task = tasks.get(row.getRecordId());
+            if (task != null) {
+                row.setRejectReason(task.getRejectReason());
+                row.setAuditTime(task.getAuditTime());
+            }
+        }
+        return success(page);
     }
 
     @PutMapping("/review")
@@ -57,7 +72,8 @@ public class AdminAuthRecordController {
     @PreAuthorize("@ss.hasPermission('mate:auth-record:review')")
     public CommonResult<Boolean> review(@Valid @RequestBody ReviewReqVO reqVO) {
         String operator = SecurityFrameworkUtils.getLoginUserNickname();
-        authService.reviewAuthRecord(reqVO.recordId(), reqVO.action(), operator, reqVO.schoolId());
+        authService.reviewAuthRecord(reqVO.recordId(), reqVO.action(), reqVO.reason(), operator,
+                SecurityFrameworkUtils.getLoginUserId(), reqVO.schoolId());
         return success(true);
     }
 }

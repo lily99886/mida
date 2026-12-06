@@ -42,6 +42,12 @@ public class GoodsItemDO extends BaseDO {
     private List<String> images;
     /** 0在售1已锁定2已完成3已下架 */
     private Integer status;
+    /**
+     * 发布审批状态副本：0待审批 1已通过 2已驳回。
+     * 唯一事实来源是 audit_task.status，这里只是为了列表 SQL 能直接过滤"对外可见"，
+     * 每次审批与业务表在同一事务里同步更新。
+     */
+    private Integer auditStatus;
     /** 浏览量 */
     private Integer viewCount;
     /** 乐观锁，防重复下单 */

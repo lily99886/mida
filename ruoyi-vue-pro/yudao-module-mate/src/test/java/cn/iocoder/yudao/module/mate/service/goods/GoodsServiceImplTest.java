@@ -8,6 +8,7 @@ import cn.iocoder.yudao.module.mate.dal.mysql.goods.GoodsOrderMapper;
 import cn.iocoder.yudao.module.mate.enums.goods.GoodsOrderStatusEnum;
 import cn.iocoder.yudao.module.mate.enums.goods.GoodsStatusEnum;
 import cn.iocoder.yudao.module.mate.event.GoodsSoldEvent;
+import cn.iocoder.yudao.module.mate.service.audit.AuditService;
 import cn.iocoder.yudao.module.mate.service.auth.AuthService;
 import cn.iocoder.yudao.module.mate.service.risk.SensitiveWordService;
 import org.junit.jupiter.api.Test;
@@ -25,9 +26,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import org.mockito.ArgumentCaptor;
+
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -55,6 +59,8 @@ class GoodsServiceImplTest {
     @Mock
     private SensitiveWordService sensitiveWordService;
     @Mock
+    private AuditService auditService;
+    @Mock
     private ApplicationEventPublisher eventPublisher;
 
     @InjectMocks
@@ -63,7 +69,13 @@ class GoodsServiceImplTest {
     private GoodsItemDO goods(int status, int version) {
         return GoodsItemDO.builder().goodsId(GOODS_ID).sellerId(SELLER).title("二手自行车")
                 .category("其他").price(new BigDecimal("120.00")).images(List.of("k1.jpg"))
-                .status(status).version(version).build();
+                .status(status).auditStatus(1).version(version).build();
+    }
+
+    private GoodsItemDO pendingGoods() {
+        return GoodsItemDO.builder().goodsId(GOODS_ID).sellerId(SELLER).title("待审批自行车")
+                .category("其他").price(new BigDecimal("120.00")).images(List.of("k1.jpg"))
+                .status(0).auditStatus(0).version(0).build();
     }
 
     private GoodsService.PublishCmd publishCmd() {
@@ -72,14 +84,75 @@ class GoodsServiceImplTest {
     }
 
     @Test
-    void publishRequiresL3() {
-        when(authService.getAuthLevel(SELLER)).thenReturn(2);
+    void publishRequiresL2() {
+        // 实名（L2）通过就能发布闲置；只有手机号（L1）时仍然拦下
+        when(authService.getAuthLevel(SELLER)).thenReturn(1);
 
         ServiceException ex = assertThrows(ServiceException.class,
                 () -> goodsService.publish(SELLER, publishCmd()));
 
         assertEquals(1003, ex.getCode());
         verify(goodsItemMapper, never()).insert(any(GoodsItemDO.class));
+    }
+
+    @Test
+    void l2SellerCanPublish() {
+        when(authService.getAuthLevel(SELLER)).thenReturn(2);
+        lenient().when(sensitiveWordService.match(anyString()))
+                .thenReturn(new SensitiveWordService.AuditResult(SensitiveWordService.AuditResult.PASS, List.of(), 1));
+        lenient().when(goodsItemMapper.insert(any(GoodsItemDO.class))).thenAnswer(invocation -> {
+            GoodsItemDO goods = invocation.getArgument(0);
+            goods.setGoodsId(1L);
+            return 1;
+        });
+
+        goodsService.publish(SELLER, publishCmd());
+
+        ArgumentCaptor<GoodsItemDO> captor = ArgumentCaptor.forClass(GoodsItemDO.class);
+        verify(goodsItemMapper).insert(captor.capture());
+        // 发布即待审批：审批通过前列表/详情/下单都不放行
+        assertEquals(0, captor.getValue().getAuditStatus());
+        verify(auditService).submit(eq("goods"), anyLong(), eq(SELLER), anyString(), anyString());
+    }
+
+    @Test
+    void pendingGoodsCannotBeOrdered() {
+        when(authService.getAuthLevel(BUYER)).thenReturn(2);
+        when(goodsItemMapper.selectById(GOODS_ID)).thenReturn(pendingGoods());
+
+        ServiceException ex = assertThrows(ServiceException.class,
+                () -> goodsService.createOrder(BUYER, GOODS_ID, "key-pending"));
+
+        assertEquals(2002, ex.getCode());
+        verify(goodsItemMapper, never()).lock(anyLong(), any());
+    }
+
+    @Test
+    void pendingGoodsDetailHiddenFromOthers() {
+        when(goodsItemMapper.selectById(GOODS_ID)).thenReturn(pendingGoods());
+
+        ServiceException ex = assertThrows(ServiceException.class,
+                () -> goodsService.get(GOODS_ID, BUYER));
+        assertEquals(1004, ex.getCode());
+        // 卖家自己能看：用于「我的二手」里展示审批状态
+        assertNotNull(goodsService.get(GOODS_ID, SELLER));
+    }
+
+    @Test
+    void rejectedGoodsResubmitClearsAuditState() {
+        when(authService.getAuthLevel(SELLER)).thenReturn(2);
+        lenient().when(sensitiveWordService.match(anyString()))
+                .thenReturn(new SensitiveWordService.AuditResult(SensitiveWordService.AuditResult.PASS, List.of(), 1));
+        GoodsItemDO rejected = pendingGoods();
+        rejected.setAuditStatus(2);
+        when(goodsItemMapper.selectById(GOODS_ID)).thenReturn(rejected);
+
+        goodsService.update(SELLER, GOODS_ID, publishCmd());
+
+        ArgumentCaptor<GoodsItemDO> captor = ArgumentCaptor.forClass(GoodsItemDO.class);
+        verify(goodsItemMapper).updateById(captor.capture());
+        assertEquals(0, captor.getValue().getAuditStatus());
+        verify(auditService).resubmitByBiz("goods", GOODS_ID);
     }
 
     @Test

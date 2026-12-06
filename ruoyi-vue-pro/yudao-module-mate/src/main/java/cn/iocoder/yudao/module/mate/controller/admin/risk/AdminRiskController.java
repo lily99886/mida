@@ -10,6 +10,8 @@ import cn.iocoder.yudao.module.mate.dal.dataobject.risk.RiskReportDO;
 import cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskDispositionMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskEventMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskReportMapper;
+import cn.iocoder.yudao.module.mate.enums.audit.AuditBizTypeEnum;
+import cn.iocoder.yudao.module.mate.service.audit.AuditService;
 import cn.iocoder.yudao.module.mate.service.risk.ReportService;
 import cn.iocoder.yudao.module.mate.service.risk.RiskService;
 import cn.iocoder.yudao.module.mate.service.risk.SensitiveWordService;
@@ -60,9 +62,11 @@ public class AdminRiskController {
     private RiskDispositionMapper dispositionMapper;
     @Resource
     private RiskReportMapper riskReportMapper;
+    @Resource
+    private AuditService auditService;
 
     @Schema(name = "AdminRiskReviewReqVO")
-    public record ReviewReqVO(@NotNull Long reportId, @NotNull Integer action) {}
+    public record ReviewReqVO(@NotNull Long reportId, @NotNull Integer action, String reason) {}
     public record BlacklistReqVO(@NotNull Long userId, Integer type, String reason) {}
     public record AuditCheckReqVO(String text) {}
     public record AddWordReqVO(@NotNull String word) {}
@@ -73,14 +77,26 @@ public class AdminRiskController {
     @PreAuthorize("@ss.hasPermission('mate:risk:query')")
     public CommonResult<PageResult<RiskReportDO>> reportPage(@Valid PageParam pageParam,
                                                              @RequestParam(required = false) Integer status) {
-        return success(riskReportMapper.selectPage(pageParam, status));
+        PageResult<RiskReportDO> page = riskReportMapper.selectPage(pageParam, status);
+        // 审批时间/驳回原因在统一审批单里，按当前页批量补齐
+        var tasks = auditService.mapByBiz(AuditBizTypeEnum.REPORT.getType(),
+                page.getList().stream().map(RiskReportDO::getReportId).toList());
+        for (RiskReportDO row : page.getList()) {
+            var task = tasks.get(row.getReportId());
+            if (task != null) {
+                row.setRejectReason(task.getRejectReason());
+                row.setAuditTime(task.getAuditTime());
+            }
+        }
+        return success(page);
     }
 
     @PutMapping("/report/review")
     @Operation(summary = "处置举报")
     @PreAuthorize("@ss.hasPermission('mate:risk:review')")
     public CommonResult<Boolean> review(@Valid @RequestBody ReviewReqVO reqVO) {
-        reportService.reviewReport(reqVO.reportId(), reqVO.action(), SecurityFrameworkUtils.getLoginUserNickname());
+        reportService.reviewReport(reqVO.reportId(), reqVO.action(), reqVO.reason(),
+                SecurityFrameworkUtils.getLoginUserNickname(), SecurityFrameworkUtils.getLoginUserId());
         return success(true);
     }
 

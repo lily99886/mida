@@ -4,6 +4,32 @@
 
     <StateView :loading="loading" :error="error" :empty="false" @retry="load">
       <template v-if="item">
+        <div v-if="Number(item.auditStatus) !== 1" class="section">
+          <div class="card detail-audit">
+            <div class="detail-audit__head">
+              <van-tag :type="Number(item.auditStatus) === 2 ? 'danger' : 'warning'" plain>
+                {{ Number(item.auditStatus) === 2 ? '已驳回' : '审批中' }}
+              </van-tag>
+              <span class="muted">
+                {{ Number(item.auditStatus) === 2 ? '按驳回原因修改后可重新提交' : '管理员通过后才对外展示' }}
+              </span>
+            </div>
+            <p v-if="Number(item.auditStatus) === 2 && item.rejectReason" class="detail-audit__reason">
+              驳回原因：{{ item.rejectReason }}
+            </p>
+            <van-button
+              v-if="isMine"
+              size="small"
+              type="primary"
+              round
+              plain
+              @click="router.push(`/market/publish?edit=${item.itemId}`)"
+            >
+              {{ Number(item.auditStatus) === 2 ? '修改并重新提交' : '修改内容' }}
+            </van-button>
+          </div>
+        </div>
+
         <div class="section">
           <div class="detail-cover-wrap">
             <van-image v-if="item.imageUrl" :src="item.imageUrl" fit="cover" class="detail-cover-image" />
@@ -97,11 +123,11 @@
         <van-button
           round
           type="primary"
-          :disabled="Number(item.status) !== 1"
+          :disabled="Number(item.status) !== 1 || Number(item.auditStatus) !== 1"
           :loading="buying"
           @click="onBuy"
         >
-          {{ Number(item.status) === 1 ? '立即购买' : itemStatusText }}
+          {{ Number(item.auditStatus) !== 1 ? '待审核' : Number(item.status) === 1 ? '立即购买' : itemStatusText }}
         </van-button>
       </template>
     </div>
@@ -197,7 +223,7 @@ async function onChat() {
     showToast('卖家信息加载中，稍后再试')
     return
   }
-  if (userStore.authLevel < 2) {
+  if (!(await userStore.ensureLevel(2))) {
     showToast('聊天需要 L2 实名认证')
     router.push({ name: 'authCenter', query: { from: route.fullPath } })
     return
@@ -227,11 +253,15 @@ async function onChat() {
 }
 
 async function onBuy() {
+  if (Number(item.value?.auditStatus) !== 1) {
+    showToast('该闲置还在审核中，暂时不能下单')
+    return
+  }
   if (Number(item.value?.status) !== 1) {
     showToast(itemStatusText.value)
     return
   }
-  if (userStore.authLevel < 2) {
+  if (!(await userStore.ensureLevel(2))) {
     showToast('购买闲置需要 L2 实名认证')
     router.push({ name: 'authCenter', query: { from: route.fullPath } })
     return
@@ -287,6 +317,24 @@ onMounted(load)
 </script>
 
 <style scoped>
+.detail-audit {
+  border: 1px solid #ffd8bf;
+  background: #fff7f0;
+}
+
+.detail-audit__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.detail-audit__reason {
+  margin: 8px 0;
+  color: #d4380d;
+  line-height: 1.6;
+}
+
 .card__title {
   font-size: 15px;
   font-weight: 600;

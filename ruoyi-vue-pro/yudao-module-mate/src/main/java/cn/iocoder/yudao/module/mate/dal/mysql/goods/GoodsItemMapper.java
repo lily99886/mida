@@ -1,5 +1,7 @@
 package cn.iocoder.yudao.module.mate.dal.mysql.goods;
 
+import cn.iocoder.yudao.framework.common.pojo.PageParam;
+import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.mate.dal.dataobject.goods.GoodsItemDO;
@@ -25,6 +27,11 @@ public interface GoodsItemMapper extends BaseMapperX<GoodsItemDO> {
                 .eqIfPresent(GoodsItemDO::getCategory, category)
                 .eqIfPresent(GoodsItemDO::getCityCode, cityCode)
                 .eqIfPresent(GoodsItemDO::getSellerId, sellerId);
+        // 公开列表只展示审批通过的；mine=1（sellerId 非空）要看到自己的待审/驳回，
+        // 否则用户刚发布就"我的二手里什么都没有"，也无法点修改重提
+        if (sellerId == null) {
+            wrapper.eq(GoodsItemDO::getAuditStatus, 1);
+        }
         if (keyword != null && !keyword.isBlank()) {
             wrapper.and(w -> w.like(GoodsItemDO::getTitle, keyword)
                     .or().like(GoodsItemDO::getDescription, keyword));
@@ -53,11 +60,19 @@ public interface GoodsItemMapper extends BaseMapperX<GoodsItemDO> {
         return selectListLimitN(wrapper, limit);
     }
 
+    /** 管理端审批队列：按审批状态过滤（默认全部），新提交的排在前面 */
+    default PageResult<GoodsItemDO> selectReviewPage(PageParam pageParam, Integer auditStatus) {
+        return selectPage(pageParam, new LambdaQueryWrapperX<GoodsItemDO>()
+                .eqIfPresent(GoodsItemDO::getAuditStatus, auditStatus)
+                .orderByDesc(GoodsItemDO::getGoodsId));
+    }
+
     /** 某卖家在售商品（M5 主页用） */
     default List<GoodsItemDO> selectOnSaleBySeller(Long sellerId, int limit) {
         return selectListLimitN(new LambdaQueryWrapperX<GoodsItemDO>()
                 .eq(GoodsItemDO::getSellerId, sellerId)
                 .eq(GoodsItemDO::getStatus, 0)
+                .eq(GoodsItemDO::getAuditStatus, 1)
                 .orderByDesc(GoodsItemDO::getGoodsId), limit);
     }
 
@@ -75,7 +90,7 @@ public interface GoodsItemMapper extends BaseMapperX<GoodsItemDO> {
      * 原生 SQL 必须显式带 deleted，@TableLogic 不会自动拼到 @Update 里。
      */
     @Update("UPDATE goods_item SET status = 1, version = version + 1, update_time = NOW() "
-            + "WHERE goods_id = #{goodsId} AND status = 0 AND version = #{version} AND deleted = b'0'")
+            + "WHERE goods_id = #{goodsId} AND status = 0 AND audit_status = 1 AND version = #{version} AND deleted = b'0'")
     int lock(@Param("goodsId") Long goodsId, @Param("version") Integer version);
 
     @Update("UPDATE goods_item SET status = 2, version = version + 1, update_time = NOW() "

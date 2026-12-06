@@ -5,11 +5,15 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.mate.dal.dataobject.risk.RiskBlacklistDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.risk.RiskDispositionDO;
+import cn.iocoder.yudao.module.mate.dal.dataobject.audit.AuditTaskDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.risk.RiskReportDO;
 import cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskBlacklistMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskDispositionMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskReportMapper;
 import cn.hutool.core.util.StrUtil;
+import cn.iocoder.yudao.module.mate.enums.audit.AuditBizTypeEnum;
+import cn.iocoder.yudao.module.mate.framework.web.CursorPage;
+import cn.iocoder.yudao.module.mate.service.audit.AuditService;
 import cn.iocoder.yudao.module.mate.service.goods.GoodsService;
 import cn.iocoder.yudao.module.mate.service.match.DemandService;
 import cn.iocoder.yudao.module.mate.service.moment.MomentPostService;
@@ -19,6 +23,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.mate.enums.ErrorCodeConstants.PARAM_INVALID;
@@ -70,8 +75,11 @@ public class ReportServiceImpl implements ReportService {
     private WalletTransferMapper walletTransferMapper;
     @Resource
     private CreditService creditService;
+    @Resource
+    private AuditService auditService;
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public Long createReport(Long reporterId, Integer targetType, Long targetId, Integer reason, String evidenceRef) {
         assertTargetExists(targetType, targetId);
         RiskReportDO report = RiskReportDO.builder()
@@ -80,7 +88,33 @@ public class ReportServiceImpl implements ReportService {
                 .deadlineAt(LocalDateTime.now().plusHours(24))
                 .build();
         reportMapper.insert(report);
+        // 举报进统一审批队列。审批通过前不做任何处置：不拉黑、不下架、不扣分。
+        auditService.submit(AuditBizTypeEnum.REPORT.getType(), report.getReportId(), reporterId,
+                "举报：" + targetTypeName(targetType), reasonName(targetType, reason));
         return report.getReportId();
+    }
+
+    private static String targetTypeName(Integer targetType) {
+        return switch (targetType) {
+            case TARGET_USER -> "用户";
+            case TARGET_POST -> "动态";
+            case TARGET_SESSION -> "会话";
+            case TARGET_TRANSFER -> "转账";
+            case TARGET_GOODS -> "二手商品";
+            case TARGET_DEMAND -> "搭子需求";
+            default -> "其他";
+        };
+    }
+
+    /** 举报理由只存数字，审批台要给人看，这里换成可读文案（与前端选项一致） */
+    private static String reasonName(Integer targetType, Integer reason) {
+        String[] user = {"骚扰、辱骂或威胁", "虚假身份或冒充他人", "诱导私下交易、诈骗", "其他违规行为"};
+        String[] content = {"虚假活动信息", "内容低俗或违规", "诱导线下交易", "其他违规内容"};
+        if (reason == null || reason < 1) {
+            return "未填写理由";
+        }
+        String[] table = targetType != null && targetType == TARGET_USER ? user : content;
+        return reason <= table.length ? table[reason - 1] : "理由 #" + reason;
     }
 
     /**
@@ -108,13 +142,28 @@ public class ReportServiceImpl implements ReportService {
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void reviewReport(Long reportId, Integer action, String operator) {
+    public void reviewReport(Long reportId, Integer action, String reason, String operator, Long auditorId) {
+        if (action == null || (action != 1 && action != 2)) {
+            throw exception(PARAM_INVALID);
+        }
         RiskReportDO report = reportMapper.selectById(reportId);
         if (report == null) {
             throw exception(REPORT_NOT_EXISTS);
         }
         if (report.getStatus() == 2 || report.getStatus() == 3) {
             throw exception(RESOURCE_STATUS_INVALID); // 已终态
+        }
+        // 历史工单可能没有审批单，先补建，保证审批时间/驳回原因一定能落库
+        if (auditService.getByBiz(AuditBizTypeEnum.REPORT.getType(), reportId) == null) {
+            auditService.submit(AuditBizTypeEnum.REPORT.getType(), reportId, report.getReporterId(),
+                    "举报：" + targetTypeName(report.getTargetType()),
+                    reasonName(report.getTargetType(), report.getReason()));
+        }
+        if (action == 1) {
+            auditService.approveByBiz(AuditBizTypeEnum.REPORT.getType(), reportId, auditorId, operator);
+        } else {
+            // 驳回必须写原因：由审计服务统一校验，这里不重复判空
+            auditService.rejectByBiz(AuditBizTypeEnum.REPORT.getType(), reportId, reason, auditorId, operator);
         }
         RiskReportDO up = new RiskReportDO();
         up.setReportId(reportId);
@@ -124,17 +173,17 @@ public class ReportServiceImpl implements ReportService {
             return; // 驳回不动被举报内容
         }
         // 处置联动：查实即让被举报内容在用户端消失
-        String reason = "举报查实，内容已被平台下架（处理人:" + operator + "）";
+        String takedownReason = "举报查实，内容已被平台下架（处理人:" + operator + "）";
         if (report.getTargetType() == TARGET_USER) {
             // 1 用户 → 拉黑账号（流水里带上操作人，管理端"查看"能看到是谁处理的）
             addBlacklist(report.getTargetId(), 3, "举报查实:" + operator,
                     SecurityFrameworkUtils.getLoginUserId(), operator);
         } else if (report.getTargetType() == TARGET_DEMAND) {
-            demandService.takedownDemand(report.getTargetId(), reason);
+            demandService.takedownDemand(report.getTargetId(), takedownReason);
         } else if (report.getTargetType() == TARGET_GOODS) {
-            goodsService.takedown(report.getTargetId(), reason);
+            goodsService.takedown(report.getTargetId(), takedownReason);
         } else if (report.getTargetType() == TARGET_POST) {
-            momentPostService.takedown(report.getTargetId(), reason);
+            momentPostService.takedown(report.getTargetId(), takedownReason);
         }
         // 违规扣分：扣的是内容作者，不是举报人
         Long ownerId = resolveContentOwner(report.getTargetType(), report.getTargetId());
@@ -200,6 +249,37 @@ public class ReportServiceImpl implements ReportService {
                 .eq(RiskBlacklistDO::getUserId, userId));
         // 解封也要留痕：risk_blacklist 这一行被真删了，只有流水能证明"确实解封过"
         recordDisposition(userId, RiskDispositionDO.ACTION_UNBAN, "解除封禁", operatorId, operatorName);
+    }
+
+
+    @Override
+    public CursorPage<RiskReportDO> myReports(Long reporterId, String cursor, Integer size) {
+        int pageSize = size == null || size <= 0 ? 10 : Math.min(size, 50);
+        Long beforeId = null;
+        if (StrUtil.isNotBlank(cursor)) {
+            try {
+                beforeId = Long.valueOf(cursor);
+            } catch (NumberFormatException ex) {
+                throw exception(PARAM_INVALID);
+            }
+        }
+        List<RiskReportDO> rows = reportMapper.selectByReporterCursor(reporterId, beforeId, pageSize);
+        boolean hasMore = rows.size() > pageSize;
+        if (hasMore) {
+            rows = rows.subList(0, pageSize);
+        }
+        // 驳回原因/审批时间来自审批单：用户能明确看到"为什么没通过"
+        var tasks = auditService.mapByBiz(AuditBizTypeEnum.REPORT.getType(),
+                rows.stream().map(RiskReportDO::getReportId).toList());
+        for (RiskReportDO row : rows) {
+            AuditTaskDO task = tasks.get(row.getReportId());
+            if (task != null) {
+                row.setRejectReason(task.getRejectReason());
+                row.setAuditTime(task.getAuditTime());
+            }
+        }
+        String nextCursor = hasMore ? String.valueOf(rows.get(rows.size() - 1).getReportId()) : null;
+        return new CursorPage<>(rows, nextCursor, hasMore);
     }
 
     private int dispositionAction(Integer blacklistType) {

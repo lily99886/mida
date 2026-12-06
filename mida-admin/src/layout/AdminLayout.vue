@@ -81,7 +81,7 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
-import { DataBoard, UserFilled, ChatDotRound, Warning, Setting, ArrowDown, Tickets } from '@element-plus/icons-vue'
+import { DataBoard, UserFilled, ChatDotRound, Warning, Setting, ArrowDown, Tickets, Goods } from '@element-plus/icons-vue'
 import { clearAuth, getProfile } from '@/utils/auth'
 
 const route = useRoute()
@@ -103,6 +103,7 @@ const displayName = computed(() => {
 const auditNav = [
   { path: '/dashboard', label: '工作台', icon: DataBoard },
   { path: '/auth-review', label: '认证审核', icon: UserFilled },
+  { path: '/goods-review', label: '闲置审核', icon: Goods },
   { path: '/content-review', label: '内容审核', icon: ChatDotRound },
   { path: '/demand-review', label: '需求审核', icon: Tickets },
   { path: '/reports', label: '举报工单', icon: Warning }

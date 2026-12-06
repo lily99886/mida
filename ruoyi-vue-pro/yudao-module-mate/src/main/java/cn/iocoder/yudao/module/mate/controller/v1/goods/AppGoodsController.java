@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -63,13 +64,14 @@ public class AppGoodsController {
     }
 
     @Schema(name = "GoodsPublishRespVO")
-    public record PublishRespVO(Long goodsId, Integer status) {
+    public record PublishRespVO(Long goodsId, Integer status, Integer auditStatus) {
     }
 
     @Schema(name = "GoodsDetailVO")
     public record GoodsVO(Long goodsId, Long sellerId, String title, String category, BigDecimal price,
                           BigDecimal originalPrice, String condition, String cityCode, String description,
-                          List<String> images, Integer status, Integer viewCount, LocalDateTime createTime) {
+                          List<String> images, Integer status, Integer auditStatus, String rejectReason,
+                          LocalDateTime auditTime, Integer viewCount, LocalDateTime createTime) {
     }
 
     public record SellerVO(Long userId, String nickname, Integer authLevel, Integer schoolId, Integer creditScore) {
@@ -86,8 +88,8 @@ public class AppGoodsController {
     }
 
     @PostMapping
-    @Operation(summary = "挂售二手（需 L3）")
-    @RequireAuthLevel(3)
+    @Operation(summary = "挂售二手（需 L2 实名认证）")
+    @RequireAuthLevel(2)
     public CommonResult<PublishRespVO> publish(@RequestHeader("Idempotency-Key") String idempotencyKey,
                                                @Valid @RequestBody PublishReqVO reqVO) {
         // imageUrl 是前端单图字段、images 是多图字段，合并后统一入库
@@ -98,7 +100,8 @@ public class AppGoodsController {
         Long goodsId = goodsService.publish(getLoginUserId(), new GoodsService.PublishCmd(
                 reqVO.title(), reqVO.category(), reqVO.price(), reqVO.originalPrice(),
                 reqVO.condition(), reqVO.cityCode(), reqVO.description(), images));
-        return success(new PublishRespVO(goodsId, 0));
+        // status=0 在售；auditStatus=0 待审批——发布成功但还没对外展示
+        return success(new PublishRespVO(goodsId, 0, 0));
     }
 
     @GetMapping
@@ -122,16 +125,32 @@ public class AppGoodsController {
     @Operation(summary = "二手详情 + 卖家名片")
     @RequireAuthLevel(1)
     public CommonResult<DetailRespVO> get(@PathVariable("id") Long id) {
-        GoodsService.GoodsItem goods = goodsService.get(id);
+        GoodsService.GoodsItem goods = goodsService.get(id, getLoginUserId());
         SysUserDO seller = authService.getUser(goods.sellerId());
         SellerVO sellerVO = seller == null ? null : new SellerVO(seller.getUserId(), seller.getNickname(),
                 seller.getAuthLevel(), seller.getSchoolId(), seller.getCreditScore());
         return success(new DetailRespVO(toVO(goods), sellerVO));
     }
 
+    @PutMapping("/{id}")
+    @Operation(summary = "修改被驳回/待审批的闲置，并重新提交审批（需 L2）")
+    @RequireAuthLevel(2)
+    public CommonResult<PublishRespVO> update(@RequestHeader("Idempotency-Key") String idempotencyKey,
+                                              @PathVariable("id") Long id,
+                                              @Valid @RequestBody PublishReqVO reqVO) {
+        List<String> images = reqVO.images() == null ? List.of() : reqVO.images();
+        if (images.isEmpty() && reqVO.imageUrl() != null && !reqVO.imageUrl().isBlank()) {
+            images = List.of(reqVO.imageUrl().trim());
+        }
+        goodsService.update(getLoginUserId(), id, new GoodsService.PublishCmd(
+                reqVO.title(), reqVO.category(), reqVO.price(), reqVO.originalPrice(),
+                reqVO.condition(), reqVO.cityCode(), reqVO.description(), images));
+        return success(new PublishRespVO(id, 0, 0));
+    }
+
     @PatchMapping("/{id}/off")
-    @Operation(summary = "下架（仅卖家，需 L3）")
-    @RequireAuthLevel(3)
+    @Operation(summary = "下架（仅卖家，需 L2）")
+    @RequireAuthLevel(2)
     public CommonResult<OffRespVO> offShelf(@RequestHeader("Idempotency-Key") String idempotencyKey,
                                             @PathVariable("id") Long id) {
         return success(new OffRespVO(goodsService.offShelf(getLoginUserId(), id)));
@@ -150,6 +169,7 @@ public class AppGoodsController {
     private static GoodsVO toVO(GoodsService.GoodsItem item) {
         return new GoodsVO(item.goodsId(), item.sellerId(), item.title(), item.category(), item.price(),
                 item.originalPrice(), item.itemCondition(), item.cityCode(), item.description(),
-                item.images(), item.status(), item.viewCount(), item.createTime());
+                item.images(), item.status(), item.auditStatus(), item.rejectReason(), item.auditTime(),
+                item.viewCount(), item.createTime());
     }
 }

@@ -1,11 +1,13 @@
 package cn.iocoder.yudao.module.mate.service.auth;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.module.mate.dal.dataobject.audit.AuditTaskDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.auth.AuthRecordDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.auth.SysUserDO;
 import cn.iocoder.yudao.module.mate.dal.mysql.auth.AuthRecordMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.auth.SysUserMapper;
 import cn.iocoder.yudao.module.mate.framework.crypto.PhoneCryptoService;
+import cn.iocoder.yudao.module.mate.service.audit.AuditService;
 import cn.iocoder.yudao.module.mate.service.user.CreditService;
 import cn.iocoder.yudao.module.system.service.oauth2.OAuth2TokenService;
 import org.junit.jupiter.api.Test;
@@ -32,8 +34,8 @@ import static org.mockito.Mockito.when;
 
 /**
  * 实名认证留痕与变更审核单测：
- * 首次实名直接通过并只存脱敏要素；同一证件号重复提交幂等；
- * 换证件号必须转人工审核且不降级；审核中不允许再次提交。
+ * 首次实名也必须进审批（不提前升级等级）；同一证件号重复提交幂等；
+ * 换证件号必须转人工审批且不降级；审批中不允许再次提交。
  */
 @ExtendWith(MockitoExtension.class)
 class AuthServiceImplIdentityTest {
@@ -55,6 +57,8 @@ class AuthServiceImplIdentityTest {
     private OAuth2TokenService oauth2TokenService;
     @Mock
     private CreditService creditService;
+    @Mock
+    private AuditService auditService;
 
     @InjectMocks
     private AuthServiceImpl authService;
@@ -71,7 +75,7 @@ class AuthServiceImplIdentityTest {
     }
 
     @Test
-    void firstRealNameStoresOnlyMaskedIdentity() {
+    void firstRealNameStoresOnlyMaskedIdentityAndWaitsForAudit() {
         when(sysUserMapper.selectById(USER_ID)).thenReturn(user(1, 0));
         when(authRecordMapper.selectLatestByResult(USER_ID, REAL_NAME, 1)).thenReturn(null);
 
@@ -82,11 +86,13 @@ class AuthServiceImplIdentityTest {
         AuthRecordDO saved = captor.getValue();
         assertEquals("张*", saved.getRealNameMask());
         assertEquals("513401********1234", saved.getIdCardMask());
-        assertEquals(1, saved.getVerifyResult());
+        // 提交后是"待审批"(3)，审批通过前不生效
+        assertEquals(3, saved.getVerifyResult());
         assertEquals(2, saved.getAuthLevel());
-        // 实名通过要落 600 分起点流水
-        verify(creditService).change(eq(USER_ID), eq(600), eq(CreditService.BIZ_AUTH), any());
-        verify(sysUserMapper).updateById(any(SysUserDO.class));
+        verify(auditService).submit(eq("auth"), any(), eq(USER_ID), anyString(), anyString());
+        // 审批未通过：不升级等级、不发信用分
+        verify(sysUserMapper, never()).updateById(any(SysUserDO.class));
+        verify(creditService, never()).change(anyLong(), anyInt(), anyString(), anyString());
     }
 
     @Test
@@ -164,5 +170,62 @@ class AuthServiceImplIdentityTest {
         assertFalse(status.verified());
         assertNull(status.realNameMask());
         assertFalse(status.pendingChange());
+    }
+
+    @Test
+    void approveChangeKeepsOnlyOnePassedRecord() {
+        // 换证审核通过：新记录生效，旧的"已通过"作废，认证记录里只剩一条
+        when(authRecordMapper.selectById(9002L)).thenReturn(record(9002L, 3, "513401********5678"));
+        when(sysUserMapper.selectById(USER_ID)).thenReturn(user(2, 600));
+
+        authService.reviewAuthRecord(9002L, 1, null, "admin", 1L, null);
+
+        verify(authRecordMapper).deleteSupersededPassed(USER_ID, REAL_NAME, 9002L);
+        verify(authRecordMapper).updateById(any(AuthRecordDO.class));
+    }
+
+    @Test
+    void rejectedSchoolReportReusesRecordAndReturnsToPending() {
+        // report_no 唯一，驳回后重提同一份报告只能复用原记录，不能插新行
+        when(sysUserMapper.selectById(USER_ID)).thenReturn(user(2, 600));
+        when(authRecordMapper.selectLatest(USER_ID, 2)).thenReturn(null);
+        AuthRecordDO failed = AuthRecordDO.builder().recordId(9100L).userId(USER_ID)
+                .authType(2).reportNo("XJ20261206001").verifyResult(2).build();
+        when(authRecordMapper.selectByReportNo("XJ20261206001")).thenReturn(failed);
+        when(authRecordMapper.resetForResubmit(9100L, "digest-new")).thenReturn(1);
+        when(auditService.getByBiz("auth", 9100L)).thenReturn(AuditTaskDO.builder()
+                .id(9200L).bizType("auth").bizId(9100L).status(2).build());
+
+        Long recordId = authService.submitVerification(USER_ID, 2, "digest-new", "XJ20261206001", null, null);
+
+        assertEquals(9100L, recordId);
+        verify(authRecordMapper, never()).insert(any(AuthRecordDO.class));
+        verify(auditService).resubmitByBiz("auth", 9100L);
+    }
+
+    @Test
+    void schoolReportBoundToAnotherUserIsRejected() {
+        when(sysUserMapper.selectById(USER_ID)).thenReturn(user(2, 600));
+        when(authRecordMapper.selectLatest(USER_ID, 2)).thenReturn(null);
+        AuthRecordDO others = AuthRecordDO.builder().recordId(9101L).userId(9999L)
+                .authType(2).reportNo("XJ-OTHER").verifyResult(2).build();
+        when(authRecordMapper.selectByReportNo("XJ-OTHER")).thenReturn(others);
+
+        ServiceException ex = assertThrows(ServiceException.class,
+                () -> authService.submitVerification(USER_ID, 2, "digest", "XJ-OTHER", null, null));
+
+        assertEquals(2002001, ex.getCode());
+    }
+
+    @Test
+    void rejectChangeKeepsOriginalPassedRecord() {
+        when(authRecordMapper.selectById(9002L)).thenReturn(record(9002L, 3, "513401********5678"));
+
+        authService.reviewAuthRecord(9002L, 2, "材料不清晰，请重新提交", "admin", 1L, null);
+
+        // 驳回不动原实名：不能顺手把旧的有效记录删掉
+        verify(authRecordMapper, never()).deleteSupersededPassed(anyLong(), anyInt(), anyLong());
+        verify(sysUserMapper, never()).updateById(any(SysUserDO.class));
+        verify(auditService).rejectByBiz(eq("auth"), eq(9002L), eq("材料不清晰，请重新提交"), eq(1L), eq("admin"));
     }
 }

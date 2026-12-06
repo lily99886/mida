@@ -119,7 +119,7 @@
       <van-tab title="我发布的" name="items">
         <div v-if="tab === 'items'" class="section">
           <div class="items-head">
-            <span class="muted">在售、已售出和已下架都在这里</span>
+            <span class="muted">审批中 / 已驳回 / 在售 / 已售出 / 已下架都在这里</span>
             <van-button size="small" type="primary" plain round @click="router.push('/market/publish')">
               发布新闲置
             </van-button>
@@ -134,11 +134,19 @@
               <div class="card order-card">
                 <div class="order-card__head">
                   <span class="order-card__no">{{ item.category }} · {{ item.condition }}</span>
-                  <van-tag :color="itemStatusColor(item.status)" plain>{{ itemStatusText(item.status) }}</van-tag>
+                  <van-tag v-if="Number(item.auditStatus) === 0" color="#ff7d00" plain>审批中</van-tag>
+                  <van-tag v-else-if="Number(item.auditStatus) === 2" color="#f53f3f" plain>已驳回</van-tag>
+                  <van-tag v-else :color="itemStatusColor(item.status)" plain>{{ itemStatusText(item.status) }}</van-tag>
                 </div>
                 <div class="order-card__title" @click="router.push(`/market/${item.itemId}`)">
                   {{ item.title }}
                 </div>
+                <p v-if="Number(item.auditStatus) === 2 && item.rejectReason" class="order-card__reject">
+                  驳回原因：{{ item.rejectReason }}
+                </p>
+                <p v-else-if="Number(item.auditStatus) === 0" class="muted order-card__reject">
+                  已提交，管理员审核通过后才对外展示，期间不能被下单。
+                </p>
                 <div class="order-card__meta">
                   <span>{{ item.viewCount || 0 }} 人看过</span>
                   <span>{{ shortTime(item.createdAt) }}</span>
@@ -147,7 +155,26 @@
                   <div class="order-card__amount amount">¥{{ item.price }}</div>
                   <div class="order-card__actions">
                     <van-button
-                      v-if="Number(item.status) === 1"
+                      v-if="Number(item.auditStatus) === 2"
+                      size="small"
+                      type="primary"
+                      plain
+                      round
+                      @click="router.push(`/market/publish?edit=${item.itemId}`)"
+                    >
+                      修改重提
+                    </van-button>
+                    <van-button
+                      v-else-if="Number(item.auditStatus) === 0"
+                      size="small"
+                      plain
+                      round
+                      @click="router.push(`/market/publish?edit=${item.itemId}`)"
+                    >
+                      修改
+                    </van-button>
+                    <van-button
+                      v-if="Number(item.auditStatus) === 1 && Number(item.status) === 1"
                       size="small"
                       plain
                       round
@@ -157,7 +184,7 @@
                       下架
                     </van-button>
                     <van-button
-                      v-if="Number(item.status) === 3"
+                      v-if="Number(item.auditStatus) === 1 && Number(item.status) === 3"
                       size="small"
                       type="primary"
                       plain
@@ -373,6 +400,13 @@ async function onToggleItem(item, status) {
 </script>
 
 <style scoped>
+.order-card__reject {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #d4380d;
+}
+
 .section {
   padding-top: 10px;
 }

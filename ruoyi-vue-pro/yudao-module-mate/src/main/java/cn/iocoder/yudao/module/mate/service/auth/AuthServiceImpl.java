@@ -8,9 +8,13 @@ import cn.iocoder.yudao.module.mate.dal.dataobject.auth.AuthRecordDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.auth.SysUserDO;
 import cn.iocoder.yudao.module.mate.dal.mysql.auth.AuthRecordMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.auth.SysUserMapper;
+import cn.iocoder.yudao.module.mate.dal.dataobject.audit.AuditTaskDO;
 import cn.iocoder.yudao.module.mate.enums.AuthEnums;
+import cn.iocoder.yudao.module.mate.enums.audit.AuditBizTypeEnum;
+import cn.iocoder.yudao.module.mate.enums.audit.AuditStatusEnum;
 import cn.iocoder.yudao.module.mate.framework.crypto.PhoneCryptoService;
 import cn.iocoder.yudao.module.mate.framework.web.CursorPage;
+import cn.iocoder.yudao.module.mate.service.audit.AuditService;
 import cn.iocoder.yudao.framework.idempotent.core.annotation.Idempotent;
 import cn.iocoder.yudao.module.system.dal.dataobject.oauth2.OAuth2AccessTokenDO;
 import cn.iocoder.yudao.module.system.service.oauth2.OAuth2TokenService;
@@ -76,6 +80,8 @@ public class AuthServiceImpl implements AuthService {
     private OAuth2TokenService oauth2TokenService;
     @Resource
     private CreditService creditService;
+    @Resource
+    private AuditService auditService;
 
     @Override
     public void sendSmsCode(String phone) {
@@ -291,6 +297,16 @@ public class AuthServiceImpl implements AuthService {
             rows = rows.subList(0, pageSize);
         }
         String nextCursor = hasMore ? String.valueOf(rows.get(rows.size() - 1).getRecordId()) : null;
+        // 认证记录列表要显示驳回原因/审批时间：一次性把这页的审批单捞回来，避免逐条查
+        var tasks = auditService.mapByBiz(AuditBizTypeEnum.AUTH.getType(),
+                rows.stream().map(AuthRecordDO::getRecordId).toList());
+        for (AuthRecordDO row : rows) {
+            AuditTaskDO task = tasks.get(row.getRecordId());
+            if (task != null) {
+                row.setRejectReason(task.getRejectReason());
+                row.setAuditTime(task.getAuditTime());
+            }
+        }
         return new CursorPage<>(rows, nextCursor, hasMore);
     }
 
@@ -426,68 +442,96 @@ public class AuthServiceImpl implements AuthService {
         }
         AuthRecordDO record = AuthRecordDO.builder()
                 .userId(userId).authType(authType).materialDigest(materialDigest)
+                // 统一审批：提交即待审批，审批通过前不升级等级、不给权益
+                .verifyChannel("MANUAL")
+                .verifyResult(AuthEnums.VerifyResult.MANUAL.getResult())
                 .build();
         if (authType == AuthEnums.AuthType.REAL_NAME.getType()) {
-            // L2 实名：替身要素核验恒通过，仅校验身份证格式
+            // L2 实名：仅校验身份证格式；核验结论由人工审批给出
             if (StrUtil.isBlank(idCard) || !idCard.matches("^\\d{17}[\\dXx]$")) {
                 throw exception(PARAM_INVALID);
             }
             record.setAuthLevel(AuthEnums.AuthLevel.L2.getLevel());
             record.setRealNameMask(maskRealName(realName));
             record.setIdCardMask(maskIdCard(idCard));
-            record.setVerifyChannel("MOCK");
-            record.setVerifyResult(AuthEnums.VerifyResult.PASS.getResult());
 
-            // 参照微信实名规则：第一次实名直接通过；已经实名过再提交，
-            // 同证件号视为重复提交（幂等返回原记录），换了证件号则不能自行生效，
-            // 转人工审核、原认证继续有效，避免用户随手一改就把实名换给别人。
+            // 同证件号重复提交视为幂等（已经通过的那条直接返回，不重复走审批）；
+            // 换了证件号必须先审批：审批期间原认证继续有效，通过后才切换，避免随手一改就把实名换人。
             AuthRecordDO passed = authRecordMapper.selectLatestByResult(userId,
                     AuthEnums.AuthType.REAL_NAME.getType(), AuthEnums.VerifyResult.PASS.getResult());
-            if (passed != null) {
-                if (StrUtil.equals(passed.getIdCardMask(), record.getIdCardMask())) {
-                    return passed.getRecordId();
-                }
-                AuthRecordDO latest = authRecordMapper.selectLatest(userId,
-                        AuthEnums.AuthType.REAL_NAME.getType());
-                if (latest != null && latest.getVerifyResult() != null
-                        && latest.getVerifyResult() == AuthEnums.VerifyResult.MANUAL.getResult()) {
-                    throw exception(AUTH_IDENTITY_CHANGE_PENDING);
-                }
-                record.setVerifyChannel("MANUAL");
-                record.setVerifyResult(AuthEnums.VerifyResult.MANUAL.getResult());
-                authRecordMapper.insert(record);
-                return record.getRecordId();
+            if (passed != null && StrUtil.equals(passed.getIdCardMask(), record.getIdCardMask())) {
+                return passed.getRecordId();
             }
-            authRecordMapper.insert(record);
-            upgradeLevel(user, AuthEnums.AuthLevel.L2.getLevel(), null);
+            AuthRecordDO latest = authRecordMapper.selectLatest(userId, AuthEnums.AuthType.REAL_NAME.getType());
+            if (latest != null && latest.getVerifyResult() != null
+                    && latest.getVerifyResult() == AuthEnums.VerifyResult.MANUAL.getResult()) {
+                // 待审批不允许再提一份；已驳回(FAIL)则允许修改后重提
+                throw exception(AUTH_IDENTITY_CHANGE_PENDING);
+            }
         } else if (authType == AuthEnums.AuthType.SCHOOL.getType()) {
-            // L3 学校：报告编号唯一绑定，转人工审核
+            // L3 学校：报告编号唯一绑定，转人工审批
             if (StrUtil.isBlank(reportNo)) {
                 throw exception(PARAM_INVALID);
             }
-            if (authRecordMapper.selectByReportNo(reportNo) != null) {
-                throw exception(AUTH_REPORT_NO_BOUND);
+            AuthRecordDO latest = authRecordMapper.selectLatest(userId, AuthEnums.AuthType.SCHOOL.getType());
+            if (latest != null && latest.getVerifyResult() != null
+                    && latest.getVerifyResult() == AuthEnums.VerifyResult.MANUAL.getResult()) {
+                throw exception(AUTH_CERT_PENDING);
+            }
+            AuthRecordDO sameReport = authRecordMapper.selectByReportNo(reportNo);
+            if (sameReport != null) {
+                // report_no 全局唯一：只有"本人上一次被驳回"才允许复用并重提，
+                // 别人占用的、或本人已经通过/在审的，都不允许再提交
+                if (!StrUtil.equals(String.valueOf(sameReport.getUserId()), String.valueOf(userId))
+                        || sameReport.getVerifyResult() == null
+                        || sameReport.getVerifyResult() != AuthEnums.VerifyResult.FAIL.getResult()) {
+                    throw exception(AUTH_REPORT_NO_BOUND);
+                }
+                authRecordMapper.resetForResubmit(sameReport.getRecordId(), materialDigest);
+                if (auditService.getByBiz(AuditBizTypeEnum.AUTH.getType(), sameReport.getRecordId()) == null) {
+                    // 统一审批上线前就存在的驳回记录没有审批单，这里补建一张待审批单
+                    auditService.submit(AuditBizTypeEnum.AUTH.getType(), sameReport.getRecordId(), userId,
+                            "学生认证", "报告号 " + reportNo);
+                } else {
+                    auditService.resubmitByBiz(AuditBizTypeEnum.AUTH.getType(), sameReport.getRecordId());
+                    auditService.updateSummary(AuditBizTypeEnum.AUTH.getType(), sameReport.getRecordId(),
+                            "学生认证", "报告号 " + reportNo);
+                }
+                return sameReport.getRecordId();
             }
             record.setAuthLevel(AuthEnums.AuthLevel.L3.getLevel());
             record.setReportNo(reportNo);
-            record.setVerifyChannel("MANUAL");
-            record.setVerifyResult(AuthEnums.VerifyResult.MANUAL.getResult());
-            authRecordMapper.insert(record);
         } else {
             throw exception(PARAM_INVALID);
         }
+        authRecordMapper.insert(record);
+        auditService.submit(AuditBizTypeEnum.AUTH.getType(), record.getRecordId(), userId,
+                authType == AuthEnums.AuthType.REAL_NAME.getType() ? "实名认证" : "学生认证",
+                auditDetailOf(record));
         return record.getRecordId();
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void reviewAuthRecord(Long recordId, Integer action, String operator, Integer schoolId) {
+    public void reviewAuthRecord(Long recordId, Integer action, String reason, String operator,
+                                 Long auditorId, Integer schoolId) {
+        if (action == null || (action != 1 && action != 2)) {
+            throw exception(PARAM_INVALID);
+        }
         AuthRecordDO record = authRecordMapper.selectById(recordId);
         if (record == null) {
             throw exception(AUTH_RECORD_NOT_EXISTS);
         }
-        if (record.getVerifyResult() != AuthEnums.VerifyResult.MANUAL.getResult()) {
-            throw exception(RESOURCE_STATUS_INVALID); // 非待人工不可审核
+        if (record.getVerifyResult() == null
+                || record.getVerifyResult() != AuthEnums.VerifyResult.MANUAL.getResult()) {
+            throw exception(RESOURCE_STATUS_INVALID); // 非待审批不可审核
+        }
+        ensureAuditTask(record);
+        // 先走统一审批：状态非法/驳回无原因都会在这里被拦下，业务表不会被改脏
+        if (action == 1) {
+            auditService.approveByBiz(AuditBizTypeEnum.AUTH.getType(), recordId, auditorId, operator);
+        } else {
+            auditService.rejectByBiz(AuditBizTypeEnum.AUTH.getType(), recordId, reason, auditorId, operator);
         }
         AuthRecordDO update = new AuthRecordDO();
         update.setRecordId(recordId);
@@ -496,12 +540,47 @@ public class AuthServiceImpl implements AuthService {
             update.setVerifyResult(AuthEnums.VerifyResult.PASS.getResult());
             update.setExpireAt(LocalDateTime.now().plusDays(30));
             authRecordMapper.updateById(update);
+            // 换了证件/学籍后审核通过：旧的同类型"已通过"记录作废，只留这一条生效记录
+            authRecordMapper.deleteSupersededPassed(record.getUserId(), record.getAuthType(), recordId);
             SysUserDO user = sysUserMapper.selectById(record.getUserId());
             upgradeLevel(user, record.getAuthLevel(), schoolId);
         } else {
             update.setVerifyResult(AuthEnums.VerifyResult.FAIL.getResult());
             authRecordMapper.updateById(update);
         }
+    }
+
+    /**
+     * 历史待审记录（统一审批上线前就存在的）没有审批单：审核时补建一张待审批单，
+     * 否则 approveByBiz 会报"审批单不存在"，管理员对着老数据永远点不了通过。
+     */
+    private void ensureAuditTask(AuthRecordDO record) {
+        if (auditService.getByBiz(AuditBizTypeEnum.AUTH.getType(), record.getRecordId()) != null) {
+            return;
+        }
+        auditService.submit(AuditBizTypeEnum.AUTH.getType(), record.getRecordId(), record.getUserId(),
+                record.getAuthType() != null && record.getAuthType() == AuthEnums.AuthType.SCHOOL.getType()
+                        ? "学生认证" : "实名认证",
+                auditDetailOf(record));
+    }
+
+    /** 审批台摘要只用脱敏要素，明文姓名/证件号不进审批单 */
+    private String auditDetailOf(AuthRecordDO record) {
+        StringBuilder sb = new StringBuilder();
+        if (StrUtil.isNotBlank(record.getRealNameMask())) {
+            sb.append(record.getRealNameMask());
+        }
+        if (StrUtil.isNotBlank(record.getIdCardMask())) {
+            sb.append(sb.isEmpty() ? "" : " · ").append(record.getIdCardMask());
+        }
+        if (StrUtil.isNotBlank(record.getReportNo())) {
+            sb.append(sb.isEmpty() ? "" : " · ").append("报告号 ").append(record.getReportNo());
+        }
+        if (StrUtil.isNotBlank(record.getMaterialDigest())) {
+            sb.append(sb.isEmpty() ? "" : " · ").append("摘要 ")
+                    .append(StrUtil.maxLength(record.getMaterialDigest(), 32));
+        }
+        return sb.toString();
     }
 
     /** 等级只升不降；实名通过(L2)即建立基础信用 600 分，学校认证(L3)不再重复加 */
@@ -532,6 +611,21 @@ public class AuthServiceImpl implements AuthService {
     @Override
     public SysUserDO getUser(Long userId) {
         return sysUserMapper.selectById(userId);
+    }
+
+    @Override
+    public java.util.List<SysUserDO> getUsers(java.util.Collection<Long> userIds) {
+        if (userIds == null || userIds.isEmpty()) {
+            return java.util.List.of();
+        }
+        // 只留有效 ID，避免空值/重复把 IN 查询拖成全表扫
+        java.util.Set<Long> distinct = userIds.stream()
+                .filter(java.util.Objects::nonNull)
+                .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new));
+        if (distinct.isEmpty()) {
+            return java.util.List.of();
+        }
+        return sysUserMapper.selectBatchIds(distinct);
     }
 
     @Override
@@ -566,14 +660,32 @@ public class AuthServiceImpl implements AuthService {
         AuthRecordDO latest = authRecordMapper.selectLatest(userId, AuthEnums.AuthType.REAL_NAME.getType());
         boolean pending = latest != null && latest.getVerifyResult() != null
                 && latest.getVerifyResult() == AuthEnums.VerifyResult.MANUAL.getResult();
+        AuditTaskDO task = latest == null ? null
+                : auditService.getByBiz(AuditBizTypeEnum.AUTH.getType(), latest.getRecordId());
+        Integer latestResult = latest == null ? null : latest.getVerifyResult();
+        Integer auditStatus = null;
+        if (latestResult != null) {
+            if (latestResult == AuthEnums.VerifyResult.PASS.getResult()) {
+                auditStatus = AuditStatusEnum.APPROVED.getStatus();
+            } else if (latestResult == AuthEnums.VerifyResult.FAIL.getResult()) {
+                auditStatus = AuditStatusEnum.REJECTED.getStatus();
+            } else {
+                auditStatus = AuditStatusEnum.PENDING.getStatus();
+            }
+        }
+        String rejectReason = AuditStatusEnum.REJECTED.getStatus().equals(auditStatus)
+                ? task == null ? null : task.getRejectReason() : null;
+        LocalDateTime auditTime = task == null ? null : task.getAuditTime();
         if (passed == null) {
             return new IdentityStatus(false, null, null, null, null, null,
-                    pending, pending ? latest.getRecordId() : null);
+                    pending, pending ? latest.getRecordId() : null,
+                    auditStatus, rejectReason, auditTime);
         }
         return new IdentityStatus(true, passed.getRealNameMask(), passed.getIdCardMask(),
                 passed.getRecordId(),
                 passed.getUpdateTime() != null ? passed.getUpdateTime() : passed.getCreateTime(),
-                passed.getExpireAt(), pending, pending ? latest.getRecordId() : null);
+                passed.getExpireAt(), pending, pending ? latest.getRecordId() : null,
+                auditStatus, rejectReason, auditTime);
     }
 
     /**

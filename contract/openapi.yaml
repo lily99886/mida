@@ -19,7 +19,9 @@ servers:
 
 tags:
   - name: "AdminDemandController"
+  - name: "AdminGoodsReviewController"
   - name: "AdminUserController"
+  - name: "AppAuditController"
   - name: "AppImageController"
   - name: "AppNearbyController"
   - name: "AppUserController"
@@ -105,6 +107,42 @@ paths:
       responses:
         '200':
           description: "审核需求(通过/驳回)"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/admin-api/mate/goods/review":
+    put:
+      tags: ["AdminGoodsReviewController"]
+      summary: "审批闲置：action=1 通过（对外可见）/ 2 驳回（必填 reason）"
+      operationId: "AdminGoodsReviewController_PUT_admin-api_mate_goods_review"
+      x-module: "M0"
+      x-auth: "bearer"
+      x-idempotent: false
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: "审批闲置：action=1 通过（对外可见）/ 2 驳回（必填 reason）"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/admin-api/mate/goods/review/page":
+    get:
+      tags: ["AdminGoodsReviewController"]
+      summary: "闲置审批队列（auditStatus=0 待审批 / 1 已通过 / 2 已驳回）"
+      operationId: "AdminGoodsReviewController_GET_admin-api_mate_goods_review_page"
+      x-module: "M0"
+      x-auth: "bearer"
+      x-idempotent: false
+      responses:
+        '200':
+          description: "闲置审批队列（auditStatus=0 待审批 / 1 已通过 / 2 已驳回）"
           content:
             application/json:
               schema:
@@ -435,6 +473,21 @@ paths:
       responses:
         '200':
           description: "处置对账差错"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/api/v1/audit/tasks":
+    get:
+      tags: ["AppAuditController"]
+      summary: "我的审批申请（可按业务类型过滤，游标翻页）"
+      operationId: "AppAuditController_GET_api_v1_audit_tasks"
+      x-module: "M0"
+      x-auth: "level1"
+      x-idempotent: false
+      responses:
+        '200':
+          description: "我的审批申请（可按业务类型过滤，游标翻页）"
           content:
             application/json:
               schema:
@@ -1203,10 +1256,10 @@ paths:
                 $ref: '#/components/schemas/ApiResponse'
     post:
       tags: ["M7 二手"]
-      summary: "挂售二手（需 L3）"
+      summary: "挂售二手（需 L2 实名认证）"
       operationId: "AppGoodsController_POST_api_v1_goods"
       x-module: "M7"
-      x-auth: "level3"
+      x-auth: "level2"
       x-idempotent: true
       parameters:
         - name: Idempotency-Key
@@ -1224,7 +1277,7 @@ paths:
               type: object
       responses:
         '200':
-          description: "挂售二手（需 L3）"
+          description: "挂售二手（需 L2 实名认证）"
           content:
             application/json:
               schema:
@@ -1422,13 +1475,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiResponse'
-  "/api/v1/goods/{id}/off":
-    patch:
+    put:
       tags: ["M7 二手"]
-      summary: "下架（仅卖家，需 L3）"
-      operationId: "AppGoodsController_PATCH_api_v1_goods_id_off"
+      summary: "修改被驳回/待审批的闲置，并重新提交审批（需 L2）"
+      operationId: "AppGoodsController_PUT_api_v1_goods_id"
       x-module: "M7"
-      x-auth: "level3"
+      x-auth: "level2"
       x-idempotent: true
       parameters:
         - name: id
@@ -1451,7 +1503,41 @@ paths:
               type: object
       responses:
         '200':
-          description: "下架（仅卖家，需 L3）"
+          description: "修改被驳回/待审批的闲置，并重新提交审批（需 L2）"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/api/v1/goods/{id}/off":
+    patch:
+      tags: ["M7 二手"]
+      summary: "下架（仅卖家，需 L2）"
+      operationId: "AppGoodsController_PATCH_api_v1_goods_id_off"
+      x-module: "M7"
+      x-auth: "level2"
+      x-idempotent: true
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: 客户端生成，重试必须沿用同一个值
+          schema:
+            type: string
+            maxLength: 32
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: "下架（仅卖家，需 L2）"
           content:
             application/json:
               schema:
@@ -2088,6 +2174,21 @@ paths:
       responses:
         '200':
           description: "提交举报"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/api/v1/reports/mine":
+    get:
+      tags: ["M6 风控"]
+      summary: "我的举报（含审批状态与驳回原因）"
+      operationId: "AppReportController_GET_api_v1_reports_mine"
+      x-module: "M6"
+      x-auth: "level2"
+      x-idempotent: false
+      responses:
+        '200':
+          description: "我的举报（含审批状态与驳回原因）"
           content:
             application/json:
               schema:

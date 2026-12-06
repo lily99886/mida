@@ -84,6 +84,13 @@
         <van-cell title="我的二手订单" value="买到的 / 卖出的" icon="orders-o" is-link to="/market/orders?tab=buy" />
         <van-cell title="认证中心" :value="levelText" icon="shield-o" is-link to="/auth" />
         <van-cell
+          title="我的申请"
+          value="闲置 / 认证 / 举报审批进度"
+          icon="todo-list-o"
+          is-link
+          to="/my/applications"
+        />
+        <van-cell
           title="信用分"
           :value="`${creditText} 分 · 查看详情`"
           icon="star-o"

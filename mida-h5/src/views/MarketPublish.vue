@@ -1,9 +1,16 @@
 <template>
   <div class="page market-publish">
-    <van-nav-bar title="发布闲置" left-arrow fixed placeholder @click-left="router.back()" />
+    <van-nav-bar :title="editing ? '修改闲置' : '发布闲置'" left-arrow fixed placeholder @click-left="router.back()" />
 
     <div class="publish__grid">
       <div class="publish__form">
+        <div v-if="rejectReason" class="section">
+          <div class="card publish-reject">
+            <div class="publish-reject__title"><van-icon name="warning-o" /> 上次提交被驳回</div>
+            <p class="publish-reject__reason">{{ rejectReason }}</p>
+            <p class="muted">按驳回原因修改后重新提交，提交后状态回到「待审批」。</p>
+          </div>
+        </div>
         <div class="section">
           <div class="card">
             <van-field v-model="form.title" label="标题" maxlength="50" placeholder="例如：九成新山地自行车，送车锁" />
@@ -104,16 +111,20 @@
 
         <div class="card publish__aside-submit">
           <van-button type="primary" block round :loading="submitting" @click="onSubmit">
-            发布闲置
+            {{ editing ? '重新提交审核' : '提交发布，等待审核' }}
           </van-button>
-          <p class="muted publish-foot">发布免费；买家付款后钱先留在平台，确认收货再结算。</p>
+          <p class="muted publish-foot">
+            提交后进入待审批，管理员通过前不会对外展示，也不能被下单。
+          </p>
         </div>
       </aside>
     </div>
 
     <div class="bottom-bar mobile-only">
-      <van-button type="primary" block round :loading="submitting" @click="onSubmit">发布闲置</van-button>
-      <p class="muted publish-foot">发布免费；买家付款后钱先留在平台，确认收货再结算。</p>
+      <van-button type="primary" block round :loading="submitting" @click="onSubmit">
+        {{ editing ? '重新提交审核' : '提交发布，等待审核' }}
+      </van-button>
+      <p class="muted publish-foot">审批通过后才对外展示；发布免费，买家付款由平台托管。</p>
     </div>
 
     <CityPicker v-model:show="cityPicker" :value="form.cityCode" @select="onSelectCity" />
@@ -121,15 +132,21 @@
 </template>
 
 <script setup>
-import { computed, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { showSuccessToast, showToast } from 'vant'
 import CityPicker from '@/components/CityPicker.vue'
-import { createSecondhandItem } from '@/api/secondhand'
+import { createSecondhandItem, getSecondhandItem, updateSecondhandItemContent } from '@/api/secondhand'
 import { SECONDHAND_CATEGORIES, SECONDHAND_CONDITIONS, categoryTheme } from '@/constants/secondhand'
 import { cityNameOf } from '@/constants/regions'
+import { useUserStore } from '@/stores/user'
 
+const route = useRoute()
 const router = useRouter()
+const userStore = useUserStore()
+const editing = ref(false)
+const rejectReason = ref('')
+const editId = computed(() => (route.query.edit ? String(route.query.edit) : ''))
 const categories = SECONDHAND_CATEGORIES
 const conditions = SECONDHAND_CONDITIONS
 const submitting = ref(false)
@@ -151,6 +168,8 @@ const cityLabel = computed({
 })
 const theme = computed(() => categoryTheme(form.category))
 
+onMounted(loadEditing)
+
 function onSelectCity({ code }) {
   form.cityCode = code
 }
@@ -163,6 +182,38 @@ function validate() {
   return ''
 }
 
+async function loadEditing() {
+  if (!editId.value) return
+  try {
+    const { item } = await getSecondhandItem(editId.value)
+    if (!item) return
+    if (String(item.sellerId) !== String(userStore.userId)) {
+      showToast('只能修改自己发布的闲置')
+      router.replace('/market')
+      return
+    }
+    if (Number(item.auditStatus) === 1) {
+      showToast('已通过审核的闲置不支持直接修改，请下架后重新发布')
+      router.replace('/market/orders?tab=items')
+      return
+    }
+    editing.value = true
+    rejectReason.value = item.rejectReason || ''
+    Object.assign(form, {
+      title: item.title || '',
+      price: item.price === null || item.price === undefined ? '' : String(item.price),
+      originalPrice: item.originalPrice ? String(item.originalPrice) : '',
+      category: item.category || '教材',
+      condition: item.condition || '九成新',
+      cityCode: item.cityCode || '513401',
+      description: item.description || '',
+      imageUrl: item.imageUrl || ''
+    })
+  } catch (e) {
+    showToast(e.message || '加载失败')
+  }
+}
+
 async function onSubmit() {
   const message = validate()
   if (message) {
@@ -171,7 +222,7 @@ async function onSubmit() {
   }
   submitting.value = true
   try {
-    const result = await createSecondhandItem({
+    const payload = {
       title: form.title.trim(),
       price: Number(form.price),
       originalPrice: Number(form.originalPrice || 0),
@@ -180,10 +231,30 @@ async function onSubmit() {
       cityCode: form.cityCode,
       description: form.description.trim(),
       imageUrl: form.imageUrl.trim()
-    })
-    showSuccessToast('发布成功，等买家来聊')
-    router.replace(`/market/${result.item.itemId}`)
+    }
+    if (editing.value) {
+      await updateSecondhandItemContent(editId.value, payload)
+      showSuccessToast('已重新提交，等待审核')
+      router.replace('/market/orders?tab=items')
+      return
+    }
+    const result = await createSecondhandItem(payload)
+    // 发布已成功，取不到 id 也别把页面崩成「Cannot read properties of undefined」
+    const itemId = result?.itemId || result?.item?.itemId
+    showSuccessToast('已提交，等待管理员审核')
+    if (!itemId) {
+      router.replace('/market/orders?tab=items')
+      return
+    }
+    router.replace('/market/orders?tab=items')
   } catch (e) {
+    // 1003 = 认证等级不足：多半是刚实名通过但本地等级还没刷新，别只弹一个错字
+    if (e?.code === 1003) {
+      await userStore.fetchProfile(true).catch(() => {})
+      showToast('发布闲置需要 L2 实名认证，去认证中心完成实名')
+      router.push({ name: 'authCenter', query: { from: '/market/publish' } })
+      return
+    }
     showToast(e.message || '发布失败')
   } finally {
     submitting.value = false
@@ -192,6 +263,26 @@ async function onSubmit() {
 </script>
 
 <style scoped>
+.publish-reject {
+  border: 1px solid #ffd8bf;
+  background: #fff7f0;
+}
+
+.publish-reject__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #d4380d;
+}
+
+.publish-reject__reason {
+  margin: 8px 0 6px;
+  color: #873800;
+  line-height: 1.6;
+}
+
 .card__title {
   font-size: 15px;
   font-weight: 600;

@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.mate.service.risk;
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.module.mate.dal.dataobject.risk.RiskReportDO;
+import cn.iocoder.yudao.module.mate.framework.web.CursorPage;
 
 /**
  * M6 举报工单 + 黑名单 Service。
@@ -11,8 +12,11 @@ public interface ReportService {
 
     Long createReport(Long reporterId, Integer targetType, Long targetId, Integer reason, String evidenceRef);
 
-    /** 处置工单：action=1处置(可拉黑对象)2驳回 */
-    void reviewReport(Long reportId, Integer action, String operator);
+    /** 审批工单：action=1 通过并处置（可拉黑/下架/扣分）2 驳回（必须填原因） */
+    void reviewReport(Long reportId, Integer action, String reason, String operator, Long auditorId);
+
+    /** 我的举报：含审批状态与驳回原因，供用户端"我的举报"查看 */
+    CursorPage<RiskReportDO> myReports(Long reporterId, String cursor, Integer size);
 
     PageResult<RiskReportDO> pageReport(PageParam pageParam, Integer status);
 

@@ -43,6 +43,26 @@ describe('混合模式后端路径映射', () => {
     }
   })
 
+  it('我的举报与我的申请走真后端，落 Mock 会看不到驳回原因', () => {
+    for (const [url, method] of [
+      ['/reports/mine', 'get'],
+      ['/audit/tasks', 'get']
+    ]) {
+      const cfg = config(url, method)
+      expect(adaptHybridRequest(cfg), `${method} ${url}`).toBe(true)
+      expect(cfg.url, `${method} ${url}`).toBe(url)
+      expect(cfg.baseURL).toBe('/api/v1')
+    }
+  })
+
+  it('闲置修改重提走 PUT /api/v1/goods/{id}', () => {
+    const cfg = config('/goods/9001', 'put')
+    expect(adaptHybridRequest(cfg)).toBe(true)
+    expect(cfg.url).toBe('/goods/9001')
+    expect(cfg.baseURL).toBe('/api/v1')
+    expect(cfg.method).toBe('put')
+  })
+
   it('附近的人保留 cursor/size/gender，不再被改写成经纬度查询', () => {
     const cfg = config('/nearby/users', 'get')
     cfg.params = { cursor: '120', size: 10, gender: 2, cityCode: '440300', radius: 3000 }
@@ -64,6 +84,57 @@ describe('混合模式后端路径映射', () => {
     expect(cfg.url).toBe('/goods-orders/2127/confirm')
     expect(cfg.baseURL).toBe('/api/v1')
     expect(cfg.__hybridV1Type).toBe('goods-order-confirm')
+  })
+
+  it('二手发布/列表/详情/下架/下单/订单列表都走 /api/v1/goods*，落 Mock 就会拿假等级报 1003', () => {
+    for (const [url, method] of [
+      ['/goods', 'get'],
+      ['/goods/2129478522904248322', 'get'],
+      ['/goods', 'post'],
+      ['/goods/2129478522904248322/off', 'patch'],
+      ['/goods/2129478522904248322/orders', 'post'],
+      ['/goods-orders', 'get'],
+      ['/goods-orders/MF1/shipping', 'post'],
+      ['/goods-orders/MF1/receipt', 'post'],
+      ['/goods-orders/MF1/cancellation', 'post'],
+      ['/payments', 'post']
+    ]) {
+      const cfg = config(url, method)
+      expect(adaptHybridRequest(cfg), `${method} ${url}`).toBe(true)
+      expect(cfg.url, `${method} ${url}`).toBe(url)
+      expect(cfg.baseURL, `${method} ${url}`).toBe('/api/v1')
+      expect(cfg.__hybridV1Type, `${method} ${url}`).toBe('plain')
+    }
+  })
+
+  it('二手列表参数完整透传（含 mine），状态码不由 hybrid 二次映射', () => {
+    const list = config('/goods', 'get')
+    list.params = {
+      size: 10,
+      mine: 1,
+      category: '教材',
+      cityCode: '513401',
+      keyword: '耳机',
+      sort: 'price_asc',
+      cursor: '9'
+    }
+    expect(adaptHybridRequest(list)).toBe(true)
+    expect(list.params).toEqual({
+      size: 10,
+      cursor: '9',
+      category: '教材',
+      cityCode: '513401',
+      keyword: '耳机',
+      sort: 'price_asc',
+      mine: 1
+    })
+
+    // 后端 0=在售；hybrid 若转成 1，secondhand.js 会把 1 当成"已售出"
+    const resp = adaptHybridResponse({
+      data: { code: 0, data: { list: [{ goodsId: '1', status: 0 }], nextCursor: '', hasMore: false } },
+      config: list
+    })
+    expect(resp.data.data.list[0].status).toBe(0)
   })
 
   it('动态、关注、主页配置和拼单走 v1', () => {
@@ -144,6 +215,60 @@ describe('混合模式后端路径映射', () => {
     expect(create.__hybridV1Type).toBe('session-create')
   })
 
+  it('群聊管理（建群/拉人/踢人/改名/退群/解散）都走 /api/v1，漏映射会报「会话不存在」', () => {
+    const cases = [
+      ['/sessions/groups', 'post', 'session-create'],
+      ['/sessions/2129455799863975938/members', 'post', 'group-member-change'],
+      ['/sessions/2129455799863975938/members/2129460000000000102', 'delete', 'group-member-change'],
+      ['/sessions/2129455799863975938/quit', 'post', 'plain'],
+      ['/sessions/2129455799863975938', 'put', 'plain'],
+      ['/sessions/2129455799863975938', 'delete', 'plain']
+    ]
+    for (const [url, method, type] of cases) {
+      const cfg = config(url, method)
+      expect(adaptHybridRequest(cfg), `${method} ${url}`).toBe(true)
+      expect(cfg.url, `${method} ${url}`).toBe(url)
+      expect(cfg.baseURL, `${method} ${url}`).toBe('/api/v1')
+      expect(cfg.__hybridV1Type, `${method} ${url}`).toBe(type)
+    }
+  })
+
+  it('群成员补昵称/头像，雪花 ID 转字符串后才和"我"比得上', () => {
+    const cfg = config('/sessions/2129455799863975938', 'get')
+    adaptHybridRequest(cfg)
+    // 后端已把 Long 序列化成字符串（芋道 Jackson 配置），这里断言的是"归一化后仍是字符串"
+    const resp = adaptHybridResponse({
+      data: {
+        code: 0,
+        data: {
+          session: { sessionId: '2129455799863975938', type: 2, name: '周末羽毛球群', memberCount: 2 },
+          members: [
+            { userId: '2129455799863975938', role: 1, nickname: '林晚', avatarUrl: '', authLevel: 3 },
+            { userId: '2129460000000000102', role: 0, nickname: '许清和', avatarUrl: '', authLevel: 2 }
+          ]
+        }
+      },
+      config: cfg
+    })
+    expect(resp.data.data.session.sessionId).toBe('2129455799863975938')
+    expect(resp.data.data.members[0].userId).toBe('2129455799863975938')
+    expect(resp.data.data.members[0].nickname).toBe('林晚')
+  })
+
+  it('实名状态与密码状态走真后端：落 Mock 会导致"已实名却显示未认证"', () => {
+    for (const [url, method] of [
+      ['/auth/identity', 'get'],
+      ['/auth/password', 'get'],
+      ['/auth/password', 'put'],
+      ['/auth/pay-password', 'get'],
+      ['/auth/pay-password', 'post']
+    ]) {
+      const cfg = config(url, method)
+      expect(adaptHybridRequest(cfg), `${method} ${url}`).toBe(true)
+      expect(cfg.baseURL, `${method} ${url}`).toBe('/api/v1')
+    }
+  })
+
   it('搭子列表与陌生人口径：会话 stranger 只认布尔，ID 统一成字符串', () => {
     const wrap = (type, data) => ({
       data: { code: 0, data },
@@ -205,5 +330,59 @@ describe('混合模式后端路径映射', () => {
     expect(nearby.data.data.list[0].userId).toBe('7')
     expect(nearby.data.data.list[0].distance).toBe('1.2km')
     expect(nearby.data.data.list[0].schoolName).toBe('')
+  })
+
+  it('所有支付入口都走真后端：落 Mock 会拿本地假支付密码校验，输对也报 5003', () => {
+    // 这些路径少一条，对应页面就会出现「输入已存支付密码仍支付失败」
+    for (const [url, method] of [
+      ['/value-added-orders', 'post'],
+      ['/membership', 'get'],
+      ['/membership/orders', 'get'],
+      ['/membership/orders', 'post'],
+      ['/wallet', 'get'],
+      ['/wallet/recharges', 'post'],
+      ['/payments', 'post'],
+      ['/payments', 'get'],
+      ['/payments/V123', 'get'],
+      ['/goods/2129/orders', 'post'],
+      ['/transfers', 'post'],
+      ['/splits/2129/confirmations', 'post']
+    ]) {
+      const cfg = config(url, method)
+      expect(adaptHybridRequest(cfg), `${method} ${url}`).toBe(true)
+      expect(cfg.url, `${method} ${url}`).toBe(url)
+      expect(cfg.baseURL).toBe('/api/v1')
+    }
+  })
+
+  it('会员下单把 planId / payPassword 原样交给后端，不能改写成丢密码的建单请求', () => {
+    const cfg = { url: '/membership/orders', method: 'post', data: { planId: 'monthly', payPassword: '111111' }, params: {}, headers: {} }
+    expect(adaptHybridRequest(cfg)).toBe(true)
+    expect(cfg.url).toBe('/membership/orders')
+    expect(cfg.baseURL).toBe('/api/v1')
+    expect(cfg.data).toEqual({ planId: 'monthly', payPassword: '111111' })
+    expect(cfg.__hybridV1Type).toBe('membership-order')
+  })
+
+  it('会员状态响应保留 status/套餐，时间统一成页面能解析的格式', () => {
+    const resp = adaptHybridResponse({
+      data: {
+        code: 0,
+        data: {
+          status: 1,
+          planId: 'monthly',
+          planName: '基础会员',
+          expireAt: 1799221765000,
+          hasPayPassword: true,
+          packages: [{ packageId: 1, planId: 'monthly', name: '基础会员', months: 1, days: 30, price: 9.9 }]
+        }
+      },
+      config: { __hybridV1: true, __hybridV1Type: 'membership', method: 'get', params: {} }
+    })
+    const data = resp.data.data
+    expect(data.status).toBe(1)
+    expect(data.planId).toBe('monthly')
+    expect(data.expireAt).toMatch(/^\d{4}-\d{2}-\d{2}T/)
+    expect(data.packages).toHaveLength(1)
   })
 })

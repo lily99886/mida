@@ -1,10 +1,4 @@
 const V1_BASE = import.meta.env.VITE_V1_BASE || '/api/v1'
-const CITY_DEFAULT = {
-  cityCode: '513401',
-  longitude: 102.2644,
-  latitude: 27.8943,
-  radius: 3000
-}
 
 export const HYBRID_MODE =
   String(import.meta.env.VITE_API_MODE || '').toLowerCase() === 'hybrid'
@@ -130,56 +124,6 @@ function normalizeMessage(item) {
   }
 }
 
-function normalizeGoodsStatus(status) {
-  // 后端：0 在售 / 1 锁定 / 2 完成 / 3 下架
-  // 页面：1 在售 / 2 已售出 / 3 已下架
-  const value = Number(status)
-  if (value === 0) return 1
-  if (value === 1 || value === 2) return 2
-  if (value === 3) return 3
-  return value
-}
-
-function normalizeGoods(item) {
-  if (!item || typeof item !== 'object') return item
-  const images = Array.isArray(item.images) ? item.images : []
-  return {
-    ...item,
-    itemId: String(item.goodsId),
-    goodsId: String(item.goodsId),
-    sellerId: String(item.sellerId),
-    imageUrl: images[0] || item.imageUrl || '',
-    images,
-    condition: item.condition || '二手',
-    cityCode: item.cityCode || CITY_DEFAULT.cityCode,
-    viewCount: Number(item.viewCount || 0),
-    status: normalizeGoodsStatus(item.status),
-    createdAt: toDateTime(item.createTime || item.createdAt)
-  }
-}
-
-function normalizeGoodsOrder(item) {
-  if (!item || typeof item !== 'object') return item
-  // 后端二手是“下单锁货 → 线下确认完成”，没有支付/发货环节。
-  // 这里映射成页面的展示状态，避免出现无法执行的支付、发货按钮。
-  const status = Number(item.status)
-  const uiStatus = status === 0 ? 2 : status === 1 ? 4 : 5
-  return {
-    ...item,
-    orderId: String(item.orderId),
-    itemId: String(item.goodsId),
-    goodsId: String(item.goodsId),
-    buyerId: String(item.buyerId),
-    sellerId: String(item.sellerId),
-    itemTitle: `闲置 #${item.goodsId}`,
-    buyerName: '买家',
-    sellerName: '卖家',
-    status: uiStatus,
-    offline: true,
-    createdAt: toDateTime(item.createTime || item.createdAt)
-  }
-}
-
 function useV1(config, url, originalPath, type, params) {
   config.url = url
   if (params !== undefined) config.params = params
@@ -188,15 +132,6 @@ function useV1(config, url, originalPath, type, params) {
   config.__hybridOriginalPath = originalPath
   config.__hybridV1Type = type || ''
   return true
-}
-
-const MEMBER_PLAN_MAP = {
-  monthly: { packageId: 1, months: 1 },
-  quarterly: { packageId: 2, months: 3 },
-  annual: { packageId: 3, months: 12 },
-  '1': { packageId: 1, months: 1 },
-  '2': { packageId: 2, months: 3 },
-  '3': { packageId: 3, months: 12 }
 }
 
 /**
@@ -220,7 +155,12 @@ export function adaptHybridRequest(config) {
     path === '/auth/sessions' ||
     path === '/auth/password-sessions' ||
     path === '/auth/sessions/refresh' ||
-    path === '/auth/verifications'
+    path === '/auth/verifications' ||
+    // 这三个以前漏了：请求落到前端 Mock，真实账号明明已实名，认证中心却一直显示「未认证」；
+    // 安全中心/钱包也拿 Mock 的状态，已设过的密码被显示成「未设置」。
+    path === '/auth/identity' ||
+    path === '/auth/password' ||
+    path === '/auth/pay-password'
   ) {
     // 认证路径和后端一致
   } else if (path === '/users/profile' && (method === 'GET' || method === 'PUT')) {
@@ -254,10 +194,30 @@ export function adaptHybridRequest(config) {
   } else if (path === '/reports' && method === 'POST') {
     // POST /api/v1/reports（旧实现发往 /report/create）
     return useV1(config, path, path, 'plain')
+  } else if (path === '/reports/mine' && method === 'GET') {
+    // 我的举报：审批状态 + 驳回原因。漏映射会落到 Mock，用户永远看不到自己被驳回的理由
+    return useV1(config, path, path, 'plain', params)
+  } else if (path === '/audit/tasks' && method === 'GET') {
+    // 我的申请（闲置/认证/举报统一审批单）
+    return useV1(config, path, path, 'plain', params)
   } else {
     // 后端还有一组 /api/v1 的业务接口，路径和前端基本一致。
     if (path === '/wallet' && method === 'GET') {
       return useV1(config, path, path, 'wallet')
+    }
+    /**
+     * 钱包充值。这条以前没映射，POST 会落到前端 Mock：
+     * Mock 拿 localStorage 里的假支付密码校验，真账号输对 111111 也必然 5003「支付密码错误」。
+     */
+    if (path === '/wallet/recharges' && method === 'POST') {
+      return useV1(config, '/wallet/recharges', path, 'plain')
+    }
+    // 支付记录 / 支付前查询：后端都有同名接口，漏映射会让钱包「支付记录」显示 Mock 假数据
+    if (path === '/payments' && (method === 'GET' || method === 'POST')) {
+      return useV1(config, path, path, 'plain', params)
+    }
+    if (/^\/payments\/[^/]+$/.test(path) && method === 'GET') {
+      return useV1(config, path, path, 'plain')
     }
     if (path === '/transfers' && (method === 'GET' || method === 'POST')) {
       return useV1(config, path, path, 'transfers')
@@ -288,6 +248,30 @@ export function adaptHybridRequest(config) {
     }
     if (/^\/sessions\/[^/]+$/.test(path) && method === 'GET') {
       return useV1(config, path, path, 'session-detail')
+    }
+    /**
+     * 群聊管理：建群 / 拉人 / 踢人 / 改群名 / 退群 / 解散。
+     * 这一组以前全都没映射，请求被前端 Mock 接走：建群拿到的是 Mock 的假会话号，
+     * 真群聊里点「邀请搭子进群」又被 Mock 判成「会话不存在」——加了好友却拉不进群。
+     * 后端路径与前端一致，逐个显式映射，避免落到 Mock。
+     */
+    if (path === '/sessions/groups' && method === 'POST') {
+      return useV1(config, path, path, 'session-create')
+    }
+    if (/^\/sessions\/[^/]+\/members$/.test(path) && method === 'POST') {
+      return useV1(config, path, path, 'group-member-change')
+    }
+    if (/^\/sessions\/[^/]+\/members\/[^/]+$/.test(path) && method === 'DELETE') {
+      return useV1(config, path, path, 'group-member-change')
+    }
+    if (/^\/sessions\/[^/]+\/quit$/.test(path) && method === 'POST') {
+      return useV1(config, path, path, 'plain')
+    }
+    if (/^\/sessions\/[^/]+$/.test(path) && method === 'PUT') {
+      return useV1(config, path, path, 'plain')
+    }
+    if (/^\/sessions\/[^/]+$/.test(path) && method === 'DELETE') {
+      return useV1(config, path, path, 'plain')
     }
     if (path === '/messages' && (method === 'GET' || method === 'POST')) {
       return useV1(config, path, path, 'messages')
@@ -340,57 +324,67 @@ export function adaptHybridRequest(config) {
       return useV1(config, path, path, 'goods-order-confirm')
     }
 
-    // 会员：后端只有套餐和下单，没有“我的会员状态/订单列表”接口。
+    // 会员：后端 GET /membership 本身就返回「我的状态 + 套餐」，不要再拆去 /member-packages。
+    // 旧映射只拿到套餐、status 恒为 0，付完款刷新仍显示「未开通」。
     if (path === '/membership' && method === 'GET') {
-      return useV1(config, '/member-packages', path, 'membership-packages')
+      return useV1(config, '/membership', path, 'membership')
     }
+    if (path === '/membership/orders' && method === 'GET') {
+      return useV1(config, path, path, 'plain', params)
+    }
+    /**
+     * 会员下单必须原样带上 payPassword：后端 POST /membership/orders 会当场校验密码并扣款生效。
+     * 旧实现改写成 /member-orders 的 {packageId, durationMonth}，支付密码被整个丢掉，
+     * 于是「输对了密码也只是建了一张待支付单」——会员页却弹了开通成功，用户看到的就是支付失败。
+     */
     if (path === '/membership/orders' && method === 'POST') {
-      const payload = typeof config.data === 'string' ? JSON.parse(config.data) : { ...(config.data || {}) }
-      const plan = MEMBER_PLAN_MAP[String(payload.planId || '')] || MEMBER_PLAN_MAP['2']
-      config.data = { packageId: plan.packageId, durationMonth: plan.months }
-      return useV1(config, '/member-orders', path, 'membership-order')
+      return useV1(config, '/membership/orders', path, 'membership-order')
     }
 
-    // 二手：后端是 /goods，且状态码与页面不同。
-    if (path === '/secondhand/items' && method === 'GET') {
-      if (params.mine) return false // 后端没有“只看我发布的”筛选
+    /**
+     * 二手：api/secondhand.js 早已改用后端真实路径（/goods、/goods-orders），
+     * 但这里以前只认 Mock 时代的 /secondhand/*，于是发布/下单/下架/订单列表全部落到前端 Mock。
+     * Mock 里的用户是本地假用户（authLevel 恒为 1），已实名用户点发布必然收到 1003
+     * 「认证等级不足」——这就是「实名通过了还要求重新认证」的根因。
+     *
+     * 响应统一用 plain：后端状态码 → 页面状态码的映射、雪花 ID 字符串化、时间格式化
+     * 都由 api/secondhand.js 负责；这里若再转一次会双重映射（后端 0 在售被转成 1，
+     * secondhand 再按 1 转成 2 已售出）。
+     */
+    if (path === '/goods' && method === 'GET') {
       const nextParams = { size: Number(params.size || 10) }
+      if (params.cursor) nextParams.cursor = params.cursor
       if (params.category) nextParams.category = params.category
+      if (params.cityCode) nextParams.cityCode = params.cityCode
+      if (params.keyword) nextParams.keyword = params.keyword
+      if (params.sort) nextParams.sort = params.sort
+      // 后端 GET /goods 支持 mine=1（只看自己发布的），不再需要退回 Mock
+      if (params.mine) nextParams.mine = 1
+      return useV1(config, '/goods', path, 'plain', nextParams)
+    }
+    if (path === '/goods-orders' && method === 'GET') {
+      const nextParams = { role: Number(params.role) === 2 ? 2 : 1, size: Number(params.size || 10) }
       if (params.cursor) nextParams.cursor = params.cursor
-      return useV1(config, '/goods', path, 'goods-list', nextParams)
+      return useV1(config, '/goods-orders', path, 'plain', nextParams)
     }
-    if (/^\/secondhand\/items\/[^/]+$/.test(path) && method === 'GET') {
-      return useV1(config, `/goods/${path.split('/')[3]}`, path, 'goods-detail')
+    if (/^\/goods\/[^/]+$/.test(path) && method === 'GET') {
+      return useV1(config, path, path, 'plain')
     }
-    if (path === '/secondhand/items' && method === 'POST') {
-      const payload = typeof config.data === 'string' ? JSON.parse(config.data) : { ...(config.data || {}) }
-      const images = payload.imageUrl ? [payload.imageUrl] : []
-      config.data = {
-        title: payload.title,
-        category: payload.category,
-        price: Number(payload.price),
-        description: payload.description || '',
-        images
-      }
-      return useV1(config, '/goods', path, 'goods-publish')
+    if (path === '/goods' && method === 'POST') {
+      return useV1(config, '/goods', path, 'plain')
     }
-    if (/^\/secondhand\/items\/[^/]+$/.test(path) && method === 'PATCH') {
-      const payload = typeof config.data === 'string' ? JSON.parse(config.data) : { ...(config.data || {}) }
-      if (Number(payload.status) === 3) {
-        return useV1(config, `/goods/${path.split('/')[3]}/off`, path, 'goods-off')
-      }
-      return false // 后端没有重新上架接口
+    // 被驳回的闲置修改后重提：PUT /api/v1/goods/{id}
+    if (/^\/goods\/[^/]+$/.test(path) && method === 'PUT') {
+      return useV1(config, path, path, 'plain')
     }
-    if (path === '/secondhand/orders' && method === 'POST') {
-      const payload = typeof config.data === 'string' ? JSON.parse(config.data) : { ...(config.data || {}) }
-      config.data = undefined
-      return useV1(config, `/goods/${payload.itemId}/orders`, path, 'goods-order-create')
+    if (/^\/goods\/[^/]+\/off$/.test(path) && method === 'PATCH') {
+      return useV1(config, path, path, 'plain')
     }
-    if (path === '/secondhand/orders' && method === 'GET') {
-      const role = params.role === 'seller' ? 2 : 1
-      const nextParams = { role, size: Number(params.size || 10) }
-      if (params.cursor) nextParams.cursor = params.cursor
-      return useV1(config, '/goods-orders', path, 'goods-orders', nextParams)
+    if (/^\/goods\/[^/]+\/orders$/.test(path) && method === 'POST') {
+      return useV1(config, path, path, 'plain')
+    }
+    if (/^\/goods-orders\/[^/]+\/(shipping|receipt|cancellation)$/.test(path) && method === 'POST') {
+      return useV1(config, path, path, 'plain')
     }
     return false
   }
@@ -457,7 +451,8 @@ function adaptMateResponse(response) {
   } else if (path === '/auth/sms-codes' && method === 'POST') {
     body.data = { sent: true }
   } else if (path === '/auth/verifications' && method === 'POST') {
-    body.data = { recordId: String(data), verifyResult: 1, authLevel: 0 }
+    // 提交认证后是待审批（3），不再伪装成"已通过"——页面据此展示「审批中」
+    body.data = { recordId: String(data), verifyResult: 3, authLevel: 0 }
   } else if (path === '/users/profile' && method === 'GET') {
     body.data = { ...(data || {}), benefits: data?.benefits || {} }
   }
@@ -505,54 +500,37 @@ function adaptV1Response(response) {
   } else if (type === 'matches-list' && data?.list) {
     body.data = { ...data, list: data.list.map(normalizeMatch) }
   } else if (type === 'session-detail' && data?.session) {
-    body.data = { ...data, session: normalizeSession(data.session) }
+    // 群成员也统一成字符串 ID：19 位雪花号在前端做 === 比较时不能是数字
+    const members = Array.isArray(data.members)
+      ? data.members.map((member) => ({ ...member, userId: wiseId(member.userId) }))
+      : []
+    body.data = { ...data, session: normalizeSession(data.session), members }
+  } else if (type === 'group-member-change' && data) {
+    body.data = { ...data, sessionId: wiseId(data.sessionId) }
   } else if (type === 'messages' && data?.list) {
     body.data = { ...data, list: data.list.map(normalizeMessage) }
-  } else if (type === 'goods-list' && data?.list) {
-    body.data = { ...data, list: data.list.map(normalizeGoods) }
-  } else if (type === 'goods-detail' && data?.goods) {
-    body.data = {
-      item: normalizeGoods(data.goods),
-      seller: data.seller
-        ? {
-            ...data.seller,
-            userId: String(data.seller.userId),
-            creditScore: 600,
-            schoolName: data.seller.schoolName || ''
-          }
-        : null
-    }
-  } else if (type === 'goods-publish' && data) {
-    body.data = { itemId: String(data.goodsId), goodsId: String(data.goodsId), status: normalizeGoodsStatus(data.status) }
-  } else if (type === 'goods-off' && data) {
-    body.data = { status: normalizeGoodsStatus(data) }
-  } else if (type === 'goods-order-create' && data) {
-    body.data = {
-      order: {
-        orderNo: data.orderNo,
-        status: 2,
-        rawStatus: data.status,
-        offline: true
-      },
-      orderNo: data.orderNo
-    }
-  } else if (type === 'goods-orders' && data?.list) {
-    body.data = { ...data, list: data.list.map(normalizeGoodsOrder) }
   } else if (type === 'goods-order-confirm') {
     body.data = {
       status: Number(data) === 1 ? 4 : 2,
       rawStatus: data,
       offline: true
     }
-  } else if (type === 'membership-packages') {
-    const packages = Array.isArray(data) ? data : []
+  } else if (type === 'membership' && data) {
     body.data = {
-      status: 0,
-      planId: '',
-      planName: '',
-      expireAt: '',
-      totalSaved: '0.00',
-      packages
+      status: Number(data.status || 0),
+      planId: data.planId || '',
+      planName: data.planName || '',
+      expireAt: toDateTime(data.expireAt) || '',
+      hasPayPassword: Boolean(data.hasPayPassword),
+      totalSaved: data.totalSaved || '0.00',
+      packages: Array.isArray(data.packages) ? data.packages : []
+    }
+  } else if (type === 'membership-order' && data) {
+    body.data = {
+      ...data,
+      amount: Number(data.amount || 0),
+      // 后端带了支付密码才会返回 2（已生效），0 说明只是建单
+      status: Number(data.status || 0)
     }
   }
 
