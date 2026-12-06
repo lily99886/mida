@@ -49,6 +49,7 @@ describe('a2 extra endpoints', () => {
 
   it('returns only contract fields on user card', () => {
     const card = call('GET', '/users/2001/card')
-    expect(Object.keys(card.data).sort()).toEqual(['authLevel', 'distance', 'nickname', 'schoolName'])
+    // 与后端 CardVO 对齐：userId 也要返回（弹窗头像/跳主页要靠它，不能只靠入参）
+    expect(Object.keys(card.data).sort()).toEqual(['authLevel', 'distance', 'nickname', 'schoolName', 'userId'])
   })
 })

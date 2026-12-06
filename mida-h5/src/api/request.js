@@ -130,7 +130,10 @@ http.interceptors.response.use(
     const resolved = resolveBizError(code, msg)
     notifyPayError(code, msg)
     const error = new BizError(code, msg || resolved.message, resolved.action)
-    if (resolved.action !== ERROR_ACTIONS.SILENT) applyAction(resolved.action, resolved.message)
+    // silentError：调用方自己会处理（例如聊天页补标题的名片请求），不要再弹全局红点
+    if (resolved.action !== ERROR_ACTIONS.SILENT && !config.silentError) {
+      applyAction(resolved.action, resolved.message)
+    }
     return Promise.reject(error)
   },
   async (error) => {
@@ -154,7 +157,9 @@ http.interceptors.response.use(
     if (code && code !== 0) {
       const resolved = resolveBizError(code, msg)
       notifyPayError(code, msg)
-      if (resolved.action !== ERROR_ACTIONS.SILENT) applyAction(resolved.action, resolved.message)
+      if (resolved.action !== ERROR_ACTIONS.SILENT && !config.silentError) {
+        applyAction(resolved.action, resolved.message)
+      }
       return Promise.reject(new BizError(code, msg || resolved.message, resolved.action))
     }
 

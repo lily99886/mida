@@ -55,7 +55,7 @@
           <el-dropdown trigger="click" @command="onCommand">
             <button class="profile-btn">
               <span class="profile-avatar">{{ initial }}</span>
-              <span class="profile-name">{{ profile.nickname || '管理员' }}</span>
+              <span class="profile-name">{{ displayName }}</span>
               <el-icon><ArrowDown /></el-icon>
             </button>
             <template #dropdown>
@@ -88,6 +88,18 @@ const route = useRoute()
 const router = useRouter()
 const profile = getProfile() || {}
 
+/**
+ * 右上角显示"真实登录账号"，而不是后端 sys_user 里的展示昵称。
+ * 芋道默认管理员昵称是"芋道源码"，直接显示会让人以为登录的是框架账号；
+ * 登录时已经把 username 一起落到 localStorage，优先用它。
+ */
+const displayName = computed(() => {
+  const username = String(profile.username || '').trim()
+  const nickname = String(profile.nickname || '').trim()
+  if (nickname && nickname !== '芋道源码') return nickname
+  return username || nickname || '管理员'
+})
+
 const auditNav = [
   { path: '/dashboard', label: '工作台', icon: DataBoard },
   { path: '/auth-review', label: '认证审核', icon: UserFilled },
@@ -101,7 +113,7 @@ const manageNav = [
   { path: '/settings', label: '运营配置', icon: Setting }
 ]
 
-const initial = computed(() => (profile.nickname || '管').slice(0, 1))
+const initial = computed(() => (displayName.value || '管').slice(0, 1))
 
 async function onCommand(command) {
   if (command === 'refresh') {

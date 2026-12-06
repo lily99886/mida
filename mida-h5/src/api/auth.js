@@ -90,12 +90,12 @@ export function updateProfile(payload) {
   })
 }
 
-export function getUserCard(userId) {
-  return get(`/users/${userId}/card`)
+export function getUserCard(userId, options = {}) {
+  return get(`/users/${userId}/card`, undefined, options)
 }
 
-export function getUserHomepage(userId) {
-  return get(`/users/${userId}/homepage`)
+export function getUserHomepage(userId, options = {}) {
+  return get(`/users/${userId}/homepage`, undefined, options)
 }
 
 export function reportLocation(payload) {

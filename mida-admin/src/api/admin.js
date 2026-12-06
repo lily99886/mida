@@ -12,6 +12,19 @@ export function pageAuthRecords(params) {
   return adminHttp.get('/mate/auth-record/page', { params })
 }
 
+/** 平台用户（C 端）真实分页：按昵称模糊或用户 ID 精确 */
+export function pageUsers(params) {
+  return adminHttp.get('/mate/user/page', { params })
+}
+
+export function getUserDetail(userId) {
+  return adminHttp.get(`/mate/user/${userId}`)
+}
+
+/** 处置流水：谁在什么时候封禁/解封，解封后 risk_blacklist 被删也还能看到 */
+export function listDispositions(params) {
+  return adminHttp.get('/mate/risk/disposition/list', { params })
+}
 export function reviewAuthRecord(data) {
   return adminHttp.put('/mate/auth-record/review', data)
 }

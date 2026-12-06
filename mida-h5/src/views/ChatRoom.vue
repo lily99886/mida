@@ -899,12 +899,14 @@ async function loadSession() {
       if (!peerAvatar.value) peerAvatar.value = String(others[0]?.avatarUrl || '')
       if (Number(session.type) === 1 && peerId.value) {
         try {
-          const data = await getUserCard(peerId.value)
+          // 补标题是"锦上添花"：失败不能弹全局错误（曾经名片接口未映射，落 Mock 报 1004，
+          // 聊天页就莫名弹「无权访问该资源」，看起来像会话本身没权限）
+          const data = await getUserCard(peerId.value, { silentError: true })
           const card = data?.card ?? data
           if (card?.nickname) title.value = card.nickname
         } catch (e) {
           try {
-            const data = await getUserHomepage(peerId.value)
+            const data = await getUserHomepage(peerId.value, { silentError: true })
             const homepage = data?.homepage ?? data
             if (homepage?.nickname) title.value = homepage.nickname
             else title.value = others[0]?.nickname || '搭子'
@@ -915,6 +917,12 @@ async function loadSession() {
       }
     }
   } catch (e) {
+    // 会话本身无权访问（别人的会话链接 / 已解散）：明确告知并回列表，不要停在空页面上
+    if (e?.code === 1004 || e?.code === 1003001) {
+      showToast(e.code === 1004 ? '无权访问该会话，请从消息列表进入' : '该会话已解散或已删除')
+      router.replace('/sessions')
+      return
+    }
     title.value = '会话'
   }
   resolvePeerFromMessages()
