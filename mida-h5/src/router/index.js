@@ -5,7 +5,8 @@ import { useUserStore } from '@/stores/user'
 
 const routes = [
   { path: '/', redirect: '/plaza' },
-  { path: '/login', name: 'login', component: () => import('@/views/Login.vue'), meta: { public: true } },
+  // 登录页是独立落地页：不带左侧导航（bare），也不做登录态拦截（public）
+  { path: '/login', name: 'login', component: () => import('@/views/Login.vue'), meta: { public: true, bare: true } },
   { path: '/plaza', name: 'plaza', component: () => import('@/views/Plaza.vue'), meta: { level: 1 } },
   // 交友中心：附近的人 / 心动滑卡 / 我的搭子 三个入口聚合在一页
   // 与 /nearby、/friends 一致需要 L2（看名片/加搭子受实名等级约束）

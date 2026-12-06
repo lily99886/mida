@@ -177,6 +177,7 @@ export function adaptHybridRequest(config) {
     path === '/auth/email-bind-sessions' ||
     path === '/auth/registrations' ||
     path === '/auth/sessions' ||
+    path === '/auth/password-sessions' ||
     path === '/auth/sessions/refresh' ||
     path === '/auth/verifications'
   ) {
@@ -337,7 +338,15 @@ export function adaptHybridRequest(config) {
 
   config.url = url
   config.params = params
-  config.baseURL = REAL_BASE
+  /**
+   * 认证接口和 mate 业务接口不是同一个前缀：
+   * mate 的控制器都在 /api/v1（transfer、sessions、messages…），
+   * 只有认证在 /api/v1/auth/**。之前统一拼 REAL_BASE(/app-api/mate)，
+   * 请求会被 app-api 的鉴权过滤器先拦下，登录直接返回 401「账号未登录」。
+   * 所以凡是 /auth/**（含 /users/profile 被改写成 /auth/profile 的）一律走 V1。
+   */
+  const isAuthPath = url.startsWith('/auth/') || path.startsWith('/auth/')
+  config.baseURL = isAuthPath ? V1_BASE : REAL_BASE
   config.__hybridReal = true
   config.__hybridOriginalPath = path
   config.__hybridPageNo = params.pageNo

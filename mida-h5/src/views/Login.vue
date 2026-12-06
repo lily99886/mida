@@ -182,8 +182,12 @@
         <template v-else-if="useEmail">
           QQ邮箱验证码是真实发送的，请检查收件箱和垃圾邮件；发件服务未配置时接口会直接报错，不会假装发送。
         </template>
+        <template v-else-if="devSmsHint">
+          <!-- 后端 AuthServiceImpl.MOCK_SMS_CODE 是固定值，写清楚比"看日志"更好用 -->
+          演示环境手机号验证码固定为 <b>123456</b>（5 分钟内有效），不需要真实短信。
+        </template>
         <template v-else>
-          本地环境手机号验证码校验已关闭，验证码会打印在后端日志中。
+          验证码将通过短信发送，请注意查收。
         </template>
       </p>
     </div>
@@ -205,6 +209,8 @@ const userStore = useUserStore()
 const mode = ref('login')
 const loginMethod = ref('phone')
 const mockMode = String(import.meta.env.VITE_MOCK).toLowerCase() === 'true'
+// 开发/演示构建才明示固定验证码，生产打包不留这段提示
+const devSmsHint = Boolean(import.meta.env.DEV)
 // Mock 模式下预填体验账号，本地打开页面直接点登录即可，不用手输手机号和验证码
 const form = reactive({
   phone: mockMode ? '13800000000' : '',
@@ -571,5 +577,14 @@ onUnmounted(() => {
 .login__tip {
   padding: 8px 4px 0;
   line-height: 1.6;
+}
+
+/* 登录页是独立落地页（没有左侧导航），桌面端把内容收成居中的一列，
+   否则去掉侧栏后卡片会横向拉满，和品牌区宽度不匹配 */
+@media (min-width: 760px) {
+  .login {
+    max-width: 560px;
+    margin: 0 auto;
+  }
 }
 </style>

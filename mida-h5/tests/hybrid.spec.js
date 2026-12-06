@@ -49,4 +49,19 @@ describe('混合模式后端路径映射', () => {
       expect(cfg.baseURL).toBe('/api/v1')
     }
   })
+
+  it('认证接口走 /api/v1，走 app-api 会被鉴权过滤器挡成 401「账号未登录」', () => {
+    for (const [url, method] of [
+      ['/auth/sms-codes', 'post'],
+      ['/auth/sessions', 'post'],
+      ['/auth/password-sessions', 'post'],
+      ['/auth/registrations', 'post'],
+      ['/auth/verifications', 'post'],
+      ['/users/profile', 'get']
+    ]) {
+      const cfg = config(url, method)
+      expect(adaptHybridRequest(cfg), `${method} ${url}`).toBe(true)
+      expect(cfg.baseURL, `${method} ${url}`).toBe('/api/v1')
+    }
+  })
 })

@@ -1,11 +1,12 @@
 <template>
-  <div class="app-shell">
+  <div class="app-shell" :class="{ 'app-shell--bare': bareLayout }">
     <!-- 演示数据版（VITE_MOCK=true）里所有会话/好友/余额都是本地假数据，
          加个角标免得把 mock 的现象当成后端 bug 排查。真后端版（5174）不会出现。 -->
     <div v-if="mockMode" class="app-shell__mock-badge" title="当前是本地演示数据，不连接后端">
       演示数据
     </div>
-    <AppSidebar />
+    <!-- 登录这类公开落地页（meta.bare）不挂左侧导航，整页只有一个登录框 -->
+    <AppSidebar v-if="!bareLayout" />
     <div class="app-shell__main">
       <router-view />
     </div>
@@ -13,9 +14,13 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
 import AppSidebar from '@/components/AppSidebar.vue'
 
 const mockMode = String(import.meta.env.VITE_MOCK).toLowerCase() === 'true'
+const route = useRoute()
+const bareLayout = computed(() => Boolean(route.meta?.bare))
 </script>
 
 <style scoped>
@@ -56,5 +61,11 @@ const mockMode = String(import.meta.env.VITE_MOCK).toLowerCase() === 'true'
   .app-shell {
     box-shadow: 0 0 0 1px rgba(31, 35, 41, 0.05), 0 24px 70px rgba(31, 35, 41, 0.13);
   }
+}
+
+/* 无导航布局（登录页）：不预留 232px 侧栏宽度，内容铺满并居中 */
+.app-shell--bare,
+.app-shell--bare.app-shell {
+  padding-left: 0;
 }
 </style>
