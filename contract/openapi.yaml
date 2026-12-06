@@ -932,6 +932,21 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiResponse'
+  "/api/v1/demands/joinable":
+    get:
+      tags: ["M2 搭子匹配"]
+      summary: "可参与拼单列表（游标分页，先到先得）"
+      operationId: "AppDemandController_GET_api_v1_demands_joinable"
+      x-module: "M2"
+      x-auth: "bearer"
+      x-idempotent: false
+      responses:
+        '200':
+          description: "可参与拼单列表（游标分页，先到先得）"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
   "/api/v1/demands/{id}":
     delete:
       tags: ["M2 搭子匹配"]
@@ -1026,6 +1041,75 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiResponse'
+  "/api/v1/demands/{id}/join":
+    post:
+      tags: ["M2 搭子匹配"]
+      summary: "直接参与拼单（先到先得，满员自动成团）"
+      operationId: "AppDemandController_POST_api_v1_demands_id_join"
+      x-module: "M2"
+      x-auth: "level2"
+      x-idempotent: false
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: "直接参与拼单（先到先得，满员自动成团）"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/api/v1/demands/{id}/join-eligibility":
+    get:
+      tags: ["M2 搭子匹配"]
+      summary: "拼单参与资格预检（能否参与 + 原因 + 剩余名额）"
+      operationId: "AppDemandController_GET_api_v1_demands_id_join-eligibility"
+      x-module: "M2"
+      x-auth: "bearer"
+      x-idempotent: false
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: "拼单参与资格预检（能否参与 + 原因 + 剩余名额）"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/api/v1/demands/{id}/participants":
+    get:
+      tags: ["M2 搭子匹配"]
+      summary: "拼单参与者名单（公开）"
+      operationId: "AppDemandController_GET_api_v1_demands_id_participants"
+      x-module: "M2"
+      x-auth: "bearer"
+      x-idempotent: false
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: "拼单参与者名单（公开）"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
   "/api/v1/demands/{id}/participation":
     delete:
       tags: ["M2 搭子匹配"]
@@ -1091,7 +1175,7 @@ paths:
                 $ref: '#/components/schemas/ApiResponse'
     post:
       tags: ["M2 搭子匹配"]
-      summary: "报名"
+      summary: "报名（审核制需求）"
       operationId: "AppDemandController_POST_api_v1_demands_id_signups"
       x-module: "M2"
       x-auth: "level2"
@@ -1110,7 +1194,7 @@ paths:
               type: object
       responses:
         '200':
-          description: "报名"
+          description: "报名（审核制需求）"
           content:
             application/json:
               schema:

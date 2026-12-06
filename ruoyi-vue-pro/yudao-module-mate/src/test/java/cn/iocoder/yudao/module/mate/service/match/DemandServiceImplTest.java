@@ -2,15 +2,18 @@ package cn.iocoder.yudao.module.mate.service.match;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.mate.dal.dataobject.auth.SysUserDO;
+import cn.iocoder.yudao.module.mate.dal.dataobject.im.NotifyRecordDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.match.MateDemandDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.match.MateSignupDO;
 import cn.iocoder.yudao.module.mate.dal.mysql.auth.SysUserMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.im.NotifyRecordMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.match.MateDemandMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.match.MateSignupMapper;
+import cn.iocoder.yudao.module.mate.enums.DemandJoinModeEnum;
 import cn.iocoder.yudao.module.mate.enums.DemandStatusEnum;
 import cn.iocoder.yudao.module.mate.enums.audit.AuditBizTypeEnum;
 import cn.iocoder.yudao.module.mate.enums.audit.AuditStatusEnum;
+import cn.iocoder.yudao.module.mate.event.DemandFormedEvent;
 import cn.iocoder.yudao.module.mate.service.audit.AuditService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,6 +25,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
 import org.springframework.context.ApplicationEventPublisher;
+
+import java.time.LocalDateTime;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -264,5 +270,160 @@ class DemandServiceImplTest {
                         .auditStatus(AuditStatusEnum.PENDING.getStatus()).build());
 
         assertEquals(AuditStatusEnum.PENDING.getStatus(), demandService.mySignupStatus(DEMAND_ID, OTHER));
+    }
+
+    // ==================== 拼单/团购：直接参与 ====================
+
+    private MateDemandDO directDemand(int joined, int need, LocalDateTime startTime) {
+        return MateDemandDO.builder().demandId(DEMAND_ID).publisherId(OWNER).title("周五火锅拼单")
+                .status(DemandStatusEnum.RECRUITING.getStatus())
+                .joinMode(DemandJoinModeEnum.DIRECT.getMode())
+                .joinedCount(joined).needCount(need).authLimit(1).genderLimit(0)
+                .startTime(startTime).build();
+    }
+
+    private SysUserDO normalUser() {
+        return SysUserDO.builder().userId(OTHER).nickname("苏禾").authLevel(3).creditScore(700).gender(1).build();
+    }
+
+    @Test
+    void joiningOwnDemandRejected() {
+        when(demandMapper.selectById(DEMAND_ID)).thenReturn(
+                directDemand(1, 3, LocalDateTime.now().plusDays(1)));
+
+        ServiceException ex = assertThrows(ServiceException.class,
+                () -> demandService.joinDemand(OWNER, DEMAND_ID));
+
+        assertEquals(2002005, ex.getCode());
+        verify(demandMapper, never()).increaseJoinedIfRoom(anyLong());
+    }
+
+    @Test
+    void joiningFullDemandRejected() {
+        when(demandMapper.selectById(DEMAND_ID)).thenReturn(
+                directDemand(3, 3, LocalDateTime.now().plusDays(1)));
+
+        ServiceException ex = assertThrows(ServiceException.class,
+                () -> demandService.joinDemand(OTHER, DEMAND_ID));
+
+        assertEquals(2002003, ex.getCode());
+        verify(demandMapper, never()).increaseJoinedIfRoom(anyLong());
+    }
+
+    @Test
+    void joiningExpiredDemandRejected() {
+        when(demandMapper.selectById(DEMAND_ID)).thenReturn(
+                directDemand(1, 3, LocalDateTime.now().minusMinutes(1)));
+
+        ServiceException ex = assertThrows(ServiceException.class,
+                () -> demandService.joinDemand(OTHER, DEMAND_ID));
+
+        assertEquals(2002006, ex.getCode());
+        verify(demandMapper, never()).increaseJoinedIfRoom(anyLong());
+    }
+
+    @Test
+    void joiningTwiceRejectedAsDuplicate() {
+        when(demandMapper.selectById(DEMAND_ID)).thenReturn(
+                directDemand(1, 3, LocalDateTime.now().plusDays(1)));
+        when(sysUserMapper.selectById(OTHER)).thenReturn(normalUser());
+        when(signupMapper.selectByDemandAndUser(DEMAND_ID, OTHER)).thenReturn(
+                MateSignupDO.builder().signupId(9101L).demandId(DEMAND_ID).userId(OTHER)
+                        .auditStatus(1).build());
+
+        ServiceException ex = assertThrows(ServiceException.class,
+                () -> demandService.joinDemand(OTHER, DEMAND_ID));
+
+        assertEquals(2002004, ex.getCode());
+        verify(demandMapper, never()).increaseJoinedIfRoom(anyLong());
+    }
+
+    @Test
+    void directJoinOccupiesSlotAndNotifiesPublisher() {
+        MateDemandDO before = directDemand(1, 3, LocalDateTime.now().plusDays(1));
+        MateDemandDO after = directDemand(2, 3, LocalDateTime.now().plusDays(1));
+        when(demandMapper.selectById(DEMAND_ID)).thenReturn(before, before, after);
+        when(sysUserMapper.selectById(OTHER)).thenReturn(normalUser());
+        when(signupMapper.selectByDemandAndUser(DEMAND_ID, OTHER)).thenReturn(null);
+        when(demandMapper.increaseJoinedIfRoom(DEMAND_ID)).thenReturn(1);
+        when(demandMapper.markFormedIfFull(DEMAND_ID)).thenReturn(0);
+
+        MateDemandDO result = demandService.joinDemand(OTHER, DEMAND_ID);
+
+        assertEquals(2, result.getJoinedCount());
+        verify(signupMapper).insert(any(MateSignupDO.class));
+        // 参与关系落库后要通知发起者，否则发起者完全不知道有人拼了
+        verify(notifyRecordMapper).insert(any(NotifyRecordDO.class));
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Test
+    void directJoinFillingLastSlotFormsDemand() {
+        MateDemandDO before = directDemand(1, 2, LocalDateTime.now().plusDays(1));
+        MateDemandDO after = directDemand(2, 2, LocalDateTime.now().plusDays(1));
+        when(demandMapper.selectById(DEMAND_ID)).thenReturn(before, before, after);
+        when(sysUserMapper.selectById(OTHER)).thenReturn(normalUser());
+        when(signupMapper.selectByDemandAndUser(DEMAND_ID, OTHER)).thenReturn(null);
+        when(demandMapper.increaseJoinedIfRoom(DEMAND_ID)).thenReturn(1);
+        when(demandMapper.markFormedIfFull(DEMAND_ID)).thenReturn(1);
+        when(signupMapper.selectListByDemand(DEMAND_ID)).thenReturn(List.of(
+                MateSignupDO.builder().signupId(9102L).demandId(DEMAND_ID).userId(OTHER)
+                        .auditStatus(1).build()));
+
+        demandService.joinDemand(OTHER, DEMAND_ID);
+
+        // 满员必须发成团事件：群聊/分摊单都挂在这个事件上
+        verify(eventPublisher).publishEvent(any(DemandFormedEvent.class));
+    }
+
+    @Test
+    void losingTheRaceForLastSlotReportsFull() {
+        MateDemandDO before = directDemand(2, 3, LocalDateTime.now().plusDays(1));
+        when(demandMapper.selectById(DEMAND_ID)).thenReturn(before);
+        when(sysUserMapper.selectById(OTHER)).thenReturn(normalUser());
+        when(signupMapper.selectByDemandAndUser(DEMAND_ID, OTHER)).thenReturn(null);
+        // 并发下名额被抢走：CAS 更新影响 0 行
+        when(demandMapper.increaseJoinedIfRoom(DEMAND_ID)).thenReturn(0);
+
+        ServiceException ex = assertThrows(ServiceException.class,
+                () -> demandService.joinDemand(OTHER, DEMAND_ID));
+
+        assertEquals(2002003, ex.getCode());
+        verify(signupMapper, never()).insert(any(MateSignupDO.class));
+    }
+
+    @Test
+    void participantsIncludePublisherEvenWithNoJoiners() {
+        when(demandMapper.selectById(DEMAND_ID)).thenReturn(
+                directDemand(1, 5, LocalDateTime.now().plusDays(1)));
+        when(signupMapper.selectListByDemand(DEMAND_ID)).thenReturn(List.of());
+        when(sysUserMapper.selectById(OWNER)).thenReturn(
+                SysUserDO.builder().userId(OWNER).nickname("唐棠").build());
+
+        List<DemandService.Participant> list = demandService.listParticipants(DEMAND_ID);
+
+        // 进度条把发起者算进 1/N，名单里也得有，否则"已拼 1 人"下面是空的
+        assertEquals(1, list.size());
+        assertEquals("唐棠", list.get(0).nickname());
+        // 空名单不能走批量查询：selectBatchIds(空集合) 会拼出 IN () 报 SQL 语法错误
+        verify(sysUserMapper, never()).selectBatchIds(any());
+    }
+
+    @Test
+    void checkJoinExplainsFullAndJoined() {        when(demandMapper.selectById(DEMAND_ID)).thenReturn(
+                directDemand(3, 3, LocalDateTime.now().plusDays(1)));
+        DemandService.JoinEligibility full = demandService.checkJoin(DEMAND_ID, OTHER);
+        assertEquals(false, full.canJoin());
+        assertEquals("名额已满", full.reason());
+
+        when(demandMapper.selectById(DEMAND_ID)).thenReturn(
+                directDemand(1, 3, LocalDateTime.now().plusDays(1)));
+        when(signupMapper.selectByDemandAndUser(DEMAND_ID, OTHER)).thenReturn(
+                MateSignupDO.builder().signupId(9103L).demandId(DEMAND_ID).userId(OTHER)
+                        .auditStatus(1).build());
+        DemandService.JoinEligibility joined = demandService.checkJoin(DEMAND_ID, OTHER);
+        assertEquals(false, joined.canJoin());
+        assertEquals("你已参与该拼单", joined.reason());
+        assertEquals(1, joined.myStatus());
     }
 }

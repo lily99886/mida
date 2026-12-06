@@ -40,13 +40,15 @@ public class AppDemandController {
                                     @NotNull LocalDateTime startTime, LocalDateTime endTime,
                                     @NotBlank String locationName, BigDecimal longitude, BigDecimal latitude,
                                     @NotBlank String cityCode, @NotNull Integer needCount,
-                                    Integer genderLimit, Integer authLimit, Integer feeMode, String description) {}
+                                    Integer genderLimit, Integer authLimit, Integer feeMode,
+                                    Integer joinMode, String description) {}
 
     /** 编辑只允许改"内容"，人数/状态/归属一律由服务端维护 */
     public record UpdateDemandReqVO(String title, String activityType, LocalDateTime startTime,
                                     LocalDateTime endTime, String locationName, BigDecimal longitude,
                                     BigDecimal latitude, String cityCode, Integer needCount,
-                                    Integer genderLimit, Integer authLimit, Integer feeMode, String description) {}
+                                    Integer genderLimit, Integer authLimit, Integer feeMode,
+                                    Integer joinMode, String description) {}
     public record SignupReqVO(String message) {}
     @Schema(name = "AppDemandSignupReviewReqVO")
     public record ReviewReqVO(@NotNull Integer action) {}
@@ -73,6 +75,7 @@ public class AppDemandController {
                 .genderLimit(reqVO.genderLimit() == null ? 0 : reqVO.genderLimit())
                 .authLimit(reqVO.authLimit() == null ? 1 : reqVO.authLimit())
                 .feeMode(reqVO.feeMode() == null ? 0 : reqVO.feeMode())
+                .joinMode(reqVO.joinMode())
                 .description(reqVO.description())
                 .build();
         return success(demandService.createDemand(SecurityFrameworkUtils.getLoginUserId(), demand));
@@ -89,6 +92,7 @@ public class AppDemandController {
                 .locationName(reqVO.locationName()).longitude(reqVO.longitude()).latitude(reqVO.latitude())
                 .cityCode(reqVO.cityCode()).needCount(reqVO.needCount())
                 .genderLimit(reqVO.genderLimit()).authLimit(reqVO.authLimit()).feeMode(reqVO.feeMode())
+                .joinMode(reqVO.joinMode())
                 .description(reqVO.description())
                 .build();
         demandService.updateDemand(SecurityFrameworkUtils.getLoginUserId(), id, patch);
@@ -131,6 +135,17 @@ public class AppDemandController {
         return success(CursorResult.of(page));
     }
 
+    @GetMapping("/joinable")
+    @Operation(summary = "可参与拼单列表（游标分页，先到先得）")
+    public CommonResult<CursorResult<MateDemandDO>> joinable(@RequestParam(required = false) String cursor,
+                                                             @RequestParam(defaultValue = "10") Integer size,
+                                                             @RequestParam(required = false) String cityCode,
+                                                             @RequestParam(required = false) String activityType) {
+        CursorPage<MateDemandDO> page = demandService.cursorPageJoinable(cursor, size, cityCode, activityType,
+                SecurityFrameworkUtils.getLoginUserId());
+        return success(CursorResult.of(page));
+    }
+
     @GetMapping("/{id}")
     @Operation(summary = "需求详情（含我的报名状态）")
     public CommonResult<DemandDetailVO> get(@PathVariable("id") Long id) {
@@ -141,11 +156,30 @@ public class AppDemandController {
     }
 
     @PostMapping("/{id}/signups")
-    @Operation(summary = "报名")
+    @Operation(summary = "报名（审核制需求）")
     @RequireAuthLevel(2)
     public CommonResult<Long> signup(@PathVariable("id") Long id, @RequestBody(required = false) SignupReqVO reqVO) {
         String message = reqVO == null ? null : reqVO.message();
         return success(demandService.signup(SecurityFrameworkUtils.getLoginUserId(), id, message));
+    }
+
+    @GetMapping("/{id}/join-eligibility")
+    @Operation(summary = "拼单参与资格预检（能否参与 + 原因 + 剩余名额）")
+    public CommonResult<DemandService.JoinEligibility> joinEligibility(@PathVariable("id") Long id) {
+        return success(demandService.checkJoin(id, SecurityFrameworkUtils.getLoginUserId()));
+    }
+
+    @PostMapping("/{id}/join")
+    @Operation(summary = "直接参与拼单（先到先得，满员自动成团）")
+    @RequireAuthLevel(2)
+    public CommonResult<MateDemandDO> join(@PathVariable("id") Long id) {
+        return success(demandService.joinDemand(SecurityFrameworkUtils.getLoginUserId(), id));
+    }
+
+    @GetMapping("/{id}/participants")
+    @Operation(summary = "拼单参与者名单（公开）")
+    public CommonResult<List<DemandService.Participant>> participants(@PathVariable("id") Long id) {
+        return success(demandService.listParticipants(id));
     }
 
     @PatchMapping("/{id}/signups/{signupId}")

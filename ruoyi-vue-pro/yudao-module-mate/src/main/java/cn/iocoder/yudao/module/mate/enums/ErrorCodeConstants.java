@@ -56,6 +56,8 @@ public interface ErrorCodeConstants {
     ErrorCode DEMAND_FULL = new ErrorCode(2002003, "需求单已满员");
     ErrorCode SIGNUP_DUPLICATE = new ErrorCode(2002004, "请勿重复报名");
     ErrorCode SIGNUP_NOT_EXISTS = new ErrorCode(1002002, "报名记录不存在");
+    ErrorCode DEMAND_JOIN_SELF = new ErrorCode(2002005, "不能参与自己发起的拼单");
+    ErrorCode DEMAND_JOIN_EXPIRED = new ErrorCode(2002006, "拼单已截止，无法参与");
     ErrorCode MATCH_QUOTA_EXCEEDED = new ErrorCode(3002001, "今日滑动次数已用尽");
 
     // ========== M6 风控 ==========

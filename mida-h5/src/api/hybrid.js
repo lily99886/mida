@@ -174,6 +174,9 @@ export function adaptHybridRequest(config) {
     return useV1(config, path, path, 'demand-list', params)
   } else if (path === '/demands' && method === 'POST') {
     return useV1(config, path, path, 'demand-create')
+  } else if (path === '/demands/joinable' && method === 'GET') {
+    // 必须排在 /demands/{id} 前面：否则 "joinable" 会被当成需求 ID 去请求详情
+    return useV1(config, path, path, 'demand-list', params)
   } else if (/^\/demands\/[^/]+$/.test(path) && method === 'GET') {
     return useV1(config, path, path, 'demand-detail')
   } else if (/^\/demands\/[^/]+\/signups$/.test(path) && method === 'GET') {
@@ -448,6 +451,14 @@ function adaptMateResponse(response) {
       total,
       nextCursor: hasMore ? String(pageNo + 1) : '',
       hasMore
+    }
+  } else if (path === '/demands/joinable' && method === 'GET') {
+    const list = Array.isArray(data?.list) ? data.list.map(normalizeDemand) : []
+    body.data = {
+      list,
+      total: Number(data?.total ?? list.length),
+      nextCursor: data?.nextCursor || '',
+      hasMore: Boolean(data?.hasMore)
     }
   } else if (/^\/demands\/[^/]+$/.test(path) && method === 'GET') {
     // 后端返回 { demand, signupStatus }；老版本/异常时兼容裸需求对象

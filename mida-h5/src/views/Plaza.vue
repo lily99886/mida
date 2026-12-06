@@ -83,10 +83,17 @@
             <div class="home__seg">
               <button
                 type="button"
-                :class="{ 'is-active': !isMarket }"
+                :class="{ 'is-active': !isMarket && !isGroup }"
                 @click="switchMode('demand')"
               >
                 需求广场
+              </button>
+              <button
+                type="button"
+                :class="{ 'is-active': isGroup }"
+                @click="switchMode('group')"
+              >
+                拼单团购
               </button>
               <button
                 type="button"
@@ -152,6 +159,54 @@
                 <div class="goods-card__foot">
                   <span class="goods-card__price">￥{{ item.price }}</span>
                   <span class="muted">{{ item.category || '闲置' }}</span>
+                </div>
+              </div>
+            </template>
+          </CursorList>
+
+          <CursorList
+            v-else-if="isGroup"
+            ref="groupListRef"
+            :fetcher="fetchJoinablePage"
+            row-key="demandId"
+            :columns="2"
+            empty-text="暂时没有可参与的拼单，换个城市或类型看看"
+          >
+            <template #item="{ item }">
+              <div class="card demand-card group-card" @click="router.push(`/demand/${item.demandId}`)">
+                <div class="demand-card__head">
+                  <div
+                    class="demand-card__icon"
+                    :style="{ background: typeMeta(item.activityType).background, color: typeMeta(item.activityType).color }"
+                  >
+                    <van-icon :name="typeMeta(item.activityType).icon" />
+                  </div>
+                  <div class="demand-card__title">{{ item.title }}</div>
+                </div>
+                <div class="demand-card__tags">
+                  <van-tag color="#7a4bcf" plain>{{ item.activityType || '拼单' }}</van-tag>
+                  <van-tag v-if="remainOf(item) <= 1" type="warning" plain>仅剩 {{ remainOf(item) }} 个名额</van-tag>
+                </div>
+                <van-progress
+                  :percentage="percentOf(item)"
+                  :show-pivot="false"
+                  stroke-width="6"
+                  color="#ff7a45"
+                  class="group-card__bar"
+                />
+                <div class="demand-card__meta">
+                  <span>已拼 {{ item.joinedCount ?? 1 }}/{{ item.needCount }} 人</span>
+                  <span>还差 {{ remainOf(item) }} 人成团</span>
+                </div>
+                <div class="demand-card__place">
+                  <van-icon name="location-o" />
+                  <span>{{ item.locationName || '地点待定' }}</span>
+                </div>
+                <div class="demand-card__foot">
+                  <div class="demand-card__facts">
+                    <span><van-icon name="clock-o" />{{ formatTime(item.startTime) }} 截止</span>
+                  </div>
+                  <span class="group-card__join">立即参与</span>
                 </div>
               </div>
             </template>
@@ -277,7 +332,7 @@ import CursorList from '@/components/CursorList.vue'
 import CityPicker from '@/components/CityPicker.vue'
 import TabBar from '@/components/TabBar.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
-import { pageDemands } from '@/api/demand'
+import { pageDemands, pageJoinableDemands } from '@/api/demand'
 import { useUserStore } from '@/stores/user'
 import { cityNameOf } from '@/constants/regions'
 import { categoryTheme } from '@/constants/secondhand'
@@ -306,12 +361,19 @@ const cityPicker = ref(false)
 const activityType = ref('')
 const listRef = ref(null)
 const marketListRef = ref(null)
+const groupListRef = ref(null)
+/**
+ * 拼单团购是广场的第三个模式：它和需求广场共用类型筛选，
+ * 但只列"能参与的"（招募中、未满员、未截止、非自己发起、自己没参与）。
+ */
+const groupMode = ref(false)
 const recommend = ref([])
 const freshGoods = ref([])
 
 // 二手单独占用一个"分类"位：它不属于活动类型，但必须和运动/学习这些同级出现
 const MARKET_TYPE = '二手'
 const isMarket = computed(() => activityType.value === MARKET_TYPE)
+const isGroup = computed(() => groupMode.value && !isMarket.value)
 
 const levelText = computed(() => enumLabel(AUTH_LEVEL, userStore.authLevel))
 const cityLabel = computed(() => cityNameOf(cityCode.value))
@@ -345,6 +407,7 @@ function onSelectCity({ code }) {
   cityCode.value = code
   listRef.value?.refresh()
   marketListRef.value?.refresh()
+  groupListRef.value?.refresh()
   loadAside()
 }
 
@@ -352,13 +415,31 @@ function fetchMarketPage({ cursor, size }) {
   return listSecondhandItems({ cursor, size, cityCode: cityCode.value || undefined })
 }
 
+function fetchJoinablePage({ cursor, size }) {
+  return pageJoinableDemands({
+    cursor,
+    size,
+    cityCode: cityCode.value || undefined,
+    activityType: activityType.value || undefined
+  })
+}
+
 function switchMode(mode) {
   if (mode === 'market') {
+    groupMode.value = false
     if (isMarket.value) return
     activityType.value = MARKET_TYPE
     marketListRef.value?.refresh()
     return
   }
+  if (mode === 'group') {
+    // 从二手切回来时先把 MARKET_TYPE 这个伪分类清掉，否则筛选条件会带到拼单列表
+    if (isMarket.value) activityType.value = ''
+    groupMode.value = true
+    groupListRef.value?.refresh()
+    return
+  }
+  groupMode.value = false
   if (!isMarket.value) return
   activityType.value = ''
   listRef.value?.refresh()
@@ -366,8 +447,14 @@ function switchMode(mode) {
 
 function refreshCurrent() {
   if (isMarket.value) marketListRef.value?.refresh()
+  else if (isGroup.value) groupListRef.value?.refresh()
   else listRef.value?.refresh()
   loadAside()
+}
+
+function refreshDemandLike() {
+  if (isGroup.value) groupListRef.value?.refresh()
+  else listRef.value?.refresh()
 }
 
 function isMine(item) {
@@ -386,12 +473,24 @@ function fetchPage({ cursor, size }) {
 function toggleType(type) {
   // 从"二手"切回活动类型时，需求列表才有意义
   activityType.value = activityType.value === type ? '' : type
-  listRef.value?.refresh()
+  refreshDemandLike()
 }
 
 function clearType() {
   activityType.value = ''
-  listRef.value?.refresh()
+  refreshDemandLike()
+}
+
+function remainOf(item) {
+  const need = Number(item?.needCount || 0)
+  const joined = Number(item?.joinedCount || 1)
+  return Math.max(need - joined, 0)
+}
+
+function percentOf(item) {
+  const need = Number(item?.needCount || 0)
+  if (need <= 0) return 0
+  return Math.min(100, Math.round((Number(item?.joinedCount || 1) * 100) / need))
 }
 
 function statusText(status) {
@@ -948,6 +1047,19 @@ onMounted(loadAside)
 .demand-card__arrow {
   color: #c2c7ce;
   font-size: 15px;
+}
+
+.group-card__bar {
+  margin: 10px 0 6px;
+}
+
+.group-card__join {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #fff2e8;
+  color: #ff7a45;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .goods-card {

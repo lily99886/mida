@@ -165,6 +165,12 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: ../../sql/mate/M18__demand_join_mode.sql
+        target: /docker-entrypoint-initdb.d/21-M18__demand_join_mode.sql
+        read_only: true
+        bind:
+          create_host_path: false
     healthcheck:
       # 初始化期间 MySQL 先用临时实例，不监听 TCP；能连通 127.0.0.1 即表示初始化完成
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root --silent"]

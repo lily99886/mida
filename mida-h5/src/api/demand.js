@@ -62,6 +62,29 @@ export function quitDemand(demandId) {
   })
 }
 
+/** 可参与拼单（先到先得）：招募中、未满员、未截止，排除自己发的和已参与的 */
+export function pageJoinableDemands({ cityCode, activityType, cursor, size = 10 } = {}) {
+  return get('/demands/joinable', { cityCode, activityType, cursor, size })
+}
+
+/** 参与资格预检：返回 canJoin / reason / remain / myStatus，前端据此决定按钮状态 */
+export function getJoinEligibility(demandId) {
+  return get(`/demands/${demandId}/join-eligibility`)
+}
+
+/** 直接参与拼单：后端校验资格与名额，满员自动成团 */
+export function joinDemand(demandId) {
+  return post(`/demands/${demandId}/join`, {}, {
+    idempotent: true,
+    idempotencySignature: `demand-join ${demandId}`
+  })
+}
+
+/** 参与者名单（公开） */
+export function listParticipants(demandId) {
+  return get(`/demands/${demandId}/participants`)
+}
+
 /**
  * 从报名列表里挑出"我"这条的审核状态。
  *

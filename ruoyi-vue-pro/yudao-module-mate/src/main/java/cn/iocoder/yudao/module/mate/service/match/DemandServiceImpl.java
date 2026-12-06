@@ -11,6 +11,7 @@ import cn.iocoder.yudao.module.mate.dal.mysql.auth.SysUserMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.im.NotifyRecordMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.match.MateDemandMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.match.MateSignupMapper;
+import cn.iocoder.yudao.module.mate.enums.DemandJoinModeEnum;
 import cn.iocoder.yudao.module.mate.enums.DemandStatusEnum;
 import cn.iocoder.yudao.module.mate.enums.audit.AuditBizTypeEnum;
 import cn.iocoder.yudao.module.mate.event.DemandFormedEvent;
@@ -26,7 +27,10 @@ import org.springframework.validation.annotation.Validated;
 import java.time.DateTimeException;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -97,6 +101,16 @@ public class DemandServiceImpl implements DemandService {
         }
         demand.setPublisherId(userId);
         demand.setJoinedCount(1);
+        // 未指定参与方式时按活动类型兜底：拼单/团购天然是先到先得，其余仍走报名审核
+        Integer joinMode = demand.getJoinMode();
+        if (joinMode == null) {
+            joinMode = "拼单".equals(demand.getActivityType())
+                    ? DemandJoinModeEnum.DIRECT.getMode() : DemandJoinModeEnum.AUDIT.getMode();
+        }
+        if (!DemandJoinModeEnum.isValid(joinMode)) {
+            throw exception(PARAM_INVALID);
+        }
+        demand.setJoinMode(joinMode);
         // 发布先进入审核中，A1 后台审核通过后才在广场可见
         demand.setStatus(DemandStatusEnum.AUDITING.getStatus());
         demandMapper.insert(demand);
@@ -301,6 +315,9 @@ public class DemandServiceImpl implements DemandService {
                 && (patch.getLocationName().trim().isEmpty() || patch.getLocationName().length() > 120)) {
             throw exception(PARAM_INVALID);
         }
+        if (patch.getJoinMode() != null && !DemandJoinModeEnum.isValid(patch.getJoinMode())) {
+            throw exception(PARAM_INVALID);
+        }
         // 不允许通过编辑改归属/状态/人数统计
         patch.setDemandId(demandId);
         patch.setPublisherId(null);
@@ -308,6 +325,10 @@ public class DemandServiceImpl implements DemandService {
         patch.setJoinedCount(null);
         patch.setRemindFlag(null);
         patch.setRejectReason(null);
+        // 已经有人占位后不能改参与方式：否则"已参与"的人会凭空变成"待审核"
+        if (patch.getJoinMode() != null && nvl(demand.getJoinedCount()) > 1) {
+            patch.setJoinMode(null);
+        }
         demandMapper.updateById(patch);
         // 驳回后修改：内容一改就自动重新进入待审核，旧驳回原因清空，避免"改了但仍显示被驳回"
         if (before == DemandStatusEnum.REJECTED.getStatus()) {
@@ -439,6 +460,13 @@ public class DemandServiceImpl implements DemandService {
                 }
             }
             demandMapper.updateById(up);
+            // 取消参与要把名额释放的消息回给发起者，否则他看到的还停在原人数
+            if (DemandJoinModeEnum.isDirect(fresh.getJoinMode())) {
+                int joined = up.getJoinedCount() == null ? nvl(fresh.getJoinedCount()) : up.getJoinedCount();
+                notify(fresh.getPublisherId(), "GROUPBUY_CANCEL",
+                        "有人取消了参与「" + fresh.getTitle() + "」，当前 " + joined + "/"
+                                + nvl(fresh.getNeedCount()) + "，名额已释放");
+            }
         } finally {
             lock.unlock();
         }
@@ -627,5 +655,226 @@ public class DemandServiceImpl implements DemandService {
     @Override
     public List<MateSignupDO> listSignups(Long demandId) {
         return signupMapper.selectListByDemand(demandId);
+    }
+
+    // ==================== 拼单/团购：直接参与（先到先得） ====================
+
+    @Override
+    public CursorPage<MateDemandDO> cursorPageJoinable(String cursor, int size, String cityCode,
+                                                       String activityType, Long viewerId) {
+        Long beforeId = null;
+        if (StrUtil.isNotBlank(cursor)) {
+            try {
+                beforeId = Long.valueOf(cursor);
+            } catch (NumberFormatException ex) {
+                throw exception(PARAM_INVALID);
+            }
+        }
+        int limit = Math.min(Math.max(size, 1), 50);
+        List<MateDemandDO> rows = demandMapper.selectJoinable(viewerId, beforeId, limit + 1,
+                StrUtil.trimToNull(cityCode), StrUtil.trimToNull(activityType));
+        boolean hasMore = rows.size() > limit;
+        if (hasMore) {
+            rows = rows.subList(0, limit);
+        }
+        String nextCursor = hasMore ? String.valueOf(rows.get(rows.size() - 1).getDemandId()) : null;
+        return new CursorPage<>(rows, nextCursor, hasMore);
+    }
+
+    @Override
+    public JoinEligibility checkJoin(Long demandId, Long userId) {
+        return evaluateJoin(getDemand(demandId), userId);
+    }
+
+    /**
+     * 资格判定只写一处：预检接口与真正参与用同一套口径，
+     * 否则会出现"按钮亮着但点下去报错"或反之。
+     */
+    private JoinEligibility evaluateJoin(MateDemandDO demand, Long userId) {
+        int need = nvl(demand.getNeedCount());
+        int joined = nvl(demand.getJoinedCount());
+        int remain = Math.max(need - joined, 0);
+        Integer my = userId == null ? null : mySignupStatus(demand.getDemandId(), userId);
+        String reason = null;
+        if (userId == null) {
+            reason = "请先登录";
+        } else if (userId.equals(demand.getPublisherId())) {
+            reason = "这是你自己发起的拼单";
+        } else if (!DemandJoinModeEnum.isDirect(demand.getJoinMode())) {
+            reason = "该需求由发起者逐个审核，请使用报名";
+        } else if (demand.getStatus() == null
+                || demand.getStatus() != DemandStatusEnum.RECRUITING.getStatus()) {
+            reason = statusReason(demand.getStatus());
+        } else if (demand.getStartTime() != null && !demand.getStartTime().isAfter(LocalDateTime.now())) {
+            reason = "拼单已截止";
+        } else if (remain <= 0) {
+            reason = "名额已满";
+        } else if (my != null && my == 1) {
+            reason = "你已参与该拼单";
+        } else if (my != null && my == 0) {
+            reason = "你的报名还在等待发起者审核";
+        } else {
+            SysUserDO user = sysUserMapper.selectById(userId);
+            if (user == null || nvl(user.getAuthLevel()) < nvl(demand.getAuthLimit())) {
+                reason = "需要 L" + Math.max(nvl(demand.getAuthLimit()), 1) + " 实名认证才能参与";
+            } else if (demand.getGenderLimit() != null && demand.getGenderLimit() != 0
+                    && !demand.getGenderLimit().equals(user.getGender())) {
+                reason = "该拼单仅限" + (demand.getGenderLimit() == 1 ? "男生" : "女生") + "参与";
+            }
+        }
+        return new JoinEligibility(reason == null, reason, demand.getJoinMode(), demand.getStatus(),
+                need, joined, remain, my, demand.getStartTime());
+    }
+
+    private String statusReason(Integer status) {
+        if (status == null) {
+            return "拼单状态异常";
+        }
+        if (status == DemandStatusEnum.FORMED.getStatus()) {
+            return "拼单已成团";
+        }
+        if (status == DemandStatusEnum.ONGOING.getStatus()) {
+            return "拼单进行中";
+        }
+        if (status == DemandStatusEnum.FINISHED.getStatus() || status == DemandStatusEnum.CLOSED.getStatus()) {
+            return "拼单已结束";
+        }
+        if (status == DemandStatusEnum.REJECTED.getStatus()) {
+            return "拼单未通过审核";
+        }
+        return "拼单还未开始招募";
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public MateDemandDO joinDemand(Long userId, Long demandId) {
+        MateDemandDO demand = getDemand(demandId);
+        if (userId.equals(demand.getPublisherId())) {
+            throw exception(DEMAND_JOIN_SELF);
+        }
+        RLock lock = redissonClient.getLock("lock:signup:" + demandId);
+        lock.lock();
+        try {
+            // 锁内重读：名额、状态、截止时间都必须以最新数据为准
+            MateDemandDO fresh = demandMapper.selectById(demandId);
+            if (fresh == null) {
+                throw exception(DEMAND_NOT_EXISTS);
+            }
+            if (!DemandJoinModeEnum.isDirect(fresh.getJoinMode())) {
+                throw exception(DEMAND_STATUS_INVALID);
+            }
+            if (fresh.getStatus() == null || fresh.getStatus() != DemandStatusEnum.RECRUITING.getStatus()) {
+                throw exception(DEMAND_STATUS_INVALID);
+            }
+            if (fresh.getStartTime() != null && !fresh.getStartTime().isAfter(LocalDateTime.now())) {
+                throw exception(DEMAND_JOIN_EXPIRED);
+            }
+            if (nvl(fresh.getJoinedCount()) >= nvl(fresh.getNeedCount())) {
+                throw exception(DEMAND_FULL);
+            }
+            SysUserDO user = sysUserMapper.selectById(userId);
+            if (user == null || nvl(user.getAuthLevel()) < nvl(fresh.getAuthLimit())) {
+                throw exception(AUTH_LEVEL_INSUFFICIENT);
+            }
+            if (fresh.getGenderLimit() != null && fresh.getGenderLimit() != 0
+                    && !fresh.getGenderLimit().equals(user.getGender())) {
+                throw exception(PARAM_INVALID);
+            }
+            MateSignupDO existing = signupMapper.selectByDemandAndUser(demandId, userId);
+            if (existing != null && existing.getAuditStatus() != null
+                    && (existing.getAuditStatus() == 0 || existing.getAuditStatus() == 1)) {
+                throw exception(SIGNUP_DUPLICATE);
+            }
+            // 抢名额：SQL 自带 joined_count < need_count，并发下只有一个能成功
+            if (demandMapper.increaseJoinedIfRoom(demandId) == 0) {
+                throw exception(DEMAND_FULL);
+            }
+            if (existing == null) {
+                signupMapper.insert(MateSignupDO.builder()
+                        .demandId(demandId).userId(userId).auditStatus(1)
+                        .creditSnapshot(user.getCreditScore()).build());
+            } else {
+                // 之前被拒/自己退出过：复用原来那行，直接回到"已参与"
+                signupMapper.updateById(MateSignupDO.builder()
+                        .signupId(existing.getSignupId()).auditStatus(1)
+                        .creditSnapshot(user.getCreditScore()).build());
+            }
+            // 满员即成团（CAS，条件不满足说明还没满，正常继续招募）
+            boolean formed = demandMapper.markFormedIfFull(demandId) > 0;
+            MateDemandDO after = demandMapper.selectById(demandId);
+            notifyJoinResult(fresh, after, user, formed);
+            if (formed) {
+                eventPublisher.publishEvent(new DemandFormedEvent(demandId, fresh.getPublisherId(),
+                        fresh.getNeedCount(), fresh.getFeeMode()));
+            }
+            return after;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** 参与结果回流成站内提醒：发起者知道谁来了，成团时所有参与者都知道可以约交付了 */
+    private void notifyJoinResult(MateDemandDO before, MateDemandDO after, SysUserDO user, boolean formed) {
+        int need = nvl(after.getNeedCount());
+        int joined = nvl(after.getJoinedCount());
+        String title = StrUtil.blankToDefault(before.getTitle(), "拼单");
+        if (formed) {
+            notify(before.getPublisherId(), "GROUPBUY_FORMED",
+                    "你的拼单「" + title + "」已满 " + need + " 人成团，可以进群约定交付了");
+            for (MateSignupDO signup : signupMapper.selectListByDemand(before.getDemandId())) {
+                if (signup.getAuditStatus() != null && signup.getAuditStatus() == 1) {
+                    notify(signup.getUserId(), "GROUPBUY_FORMED",
+                            "你参与的拼单「" + title + "」已成团，可以去群聊约定交付了");
+                }
+            }
+            return;
+        }
+        String who = StrUtil.blankToDefault(user.getNickname(), "有用户");
+        notify(before.getPublisherId(), "GROUPBUY_JOINED",
+                who + " 参与了你的拼单「" + title + "」，当前 " + joined + "/" + need
+                        + "，还差 " + Math.max(need - joined, 0) + " 人");
+    }
+
+    @Override
+    public List<Participant> listParticipants(Long demandId) {
+        MateDemandDO demand = getDemand(demandId);
+        if (!DemandJoinModeEnum.isDirect(demand.getJoinMode())) {
+            // 审核制需求的报名名单只给发起者看，避免把"待审核/被拒"的人暴露出去
+            return List.of();
+        }
+        List<MateSignupDO> signups = signupMapper.selectListByDemand(demandId);
+        List<MateSignupDO> passed = new ArrayList<>();
+        for (MateSignupDO signup : signups) {
+            if (signup.getAuditStatus() != null && signup.getAuditStatus() == 1) {
+                passed.add(signup);
+            }
+        }
+        List<Long> userIds = passed.stream().map(MateSignupDO::getUserId).toList();
+        Map<Long, SysUserDO> users = new HashMap<>();
+        // 一个人都没参与时不能调 selectBatchIds：空集合会拼出 IN () 直接 SQL 语法错误
+        if (!userIds.isEmpty()) {
+            for (SysUserDO u : sysUserMapper.selectBatchIds(userIds)) {
+                users.put(u.getUserId(), u);
+            }
+        }
+        List<Participant> result = new ArrayList<>(passed.size() + 1);
+        // 发起者也是拼单里的一个人：进度条把 ta 算进 1/N 了，名单里就得出现，否则对不上
+        SysUserDO owner = sysUserMapper.selectById(demand.getPublisherId());
+        if (owner != null) {
+            result.add(new Participant(owner.getUserId(), owner.getNickname(), owner.getAvatarUrl(),
+                    demand.getCreateTime()));
+        }
+        for (MateSignupDO signup : passed) {
+            SysUserDO u = users.get(signup.getUserId());
+            result.add(new Participant(signup.getUserId(),
+                    u == null ? null : u.getNickname(),
+                    u == null ? null : u.getAvatarUrl(),
+                    signup.getCreateTime()));
+        }
+        return result;
+    }
+
+    private static int nvl(Integer value) {
+        return value == null ? 0 : value;
     }
 }

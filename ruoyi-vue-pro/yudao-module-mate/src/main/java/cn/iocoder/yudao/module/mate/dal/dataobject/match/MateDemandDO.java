@@ -35,6 +35,11 @@ public class MateDemandDO extends BaseDO {
     private Integer genderLimit;
     private Integer authLimit;
     private Integer feeMode;
+    /**
+     * 参与方式：1 报名审核（发起者逐个通过）2 直接参与拼单（先到先得，满员自动成团）
+     * 见 DemandJoinModeEnum
+     */
+    private Integer joinMode;
     /** 状态见 DemandStatusEnum */
     private Integer status;
     /** 管理员驳回原因：仅 REJECTED(7) 时有值，修改重提后清空 */

@@ -16,7 +16,7 @@
               :type="form.activityType === type ? 'primary' : 'default'"
               size="medium"
               class="publish__chip"
-              @click="form.activityType = type"
+              @click="onPickType(type)"
             >
               {{ type }}
             </van-tag>
@@ -69,6 +69,20 @@
             <van-radio :name="2">我承担</van-radio>
           </van-radio-group>
         </div>
+        <div class="publish__row publish__row--block">
+          <div class="publish__label">参与方式</div>
+          <van-radio-group v-model="form.joinMode" direction="horizontal">
+            <van-radio :name="2">直接参与（先到先得）</van-radio>
+            <van-radio :name="1">报名审核</van-radio>
+          </van-radio-group>
+          <p class="muted publish__hint">
+            {{
+              Number(form.joinMode) === 2
+                ? '参与即占名额，满员自动成团，适合拼单/团购'
+                : '报名后由你逐个通过，适合约球、约饭等要先看人的场景'
+            }}
+          </p>
+        </div>
       </div>
     </div>
 
@@ -118,8 +132,15 @@ const form = reactive({
   needCount: 2,
   genderLimit: 0,
   authLimit: 1,
-  feeMode: 0
+  feeMode: 0,
+  // 1=报名审核 2=直接参与拼单；选"拼单"类型时自动切成先到先得
+  joinMode: 1
 })
+
+function onPickType(type) {
+  form.activityType = type
+  if (type === '拼单') form.joinMode = 2
+}
 
 function toServerTime(value) {
   if (!value) return undefined
@@ -170,6 +191,7 @@ async function loadForEdit() {
     form.genderLimit = Number(demand.genderLimit || 0)
     form.authLimit = Number(demand.authLimit || 1)
     form.feeMode = Number(demand.feeMode || 0)
+    form.joinMode = Number(demand.joinMode || (demand.activityType === '拼单' ? 2 : 1))
   } catch (e) {
     showToast(e.message)
   }
@@ -197,7 +219,8 @@ async function onSubmit() {
     needCount: Number(form.needCount),
     genderLimit: Number(form.genderLimit),
     authLimit: Number(form.authLimit),
-    feeMode: Number(form.feeMode)
+    feeMode: Number(form.feeMode),
+    joinMode: Number(form.joinMode)
   }
   try {
     if (isEdit.value) {
@@ -254,5 +277,11 @@ onMounted(() => {
 .publish__tip {
   margin: 8px 0 0;
   line-height: 1.6;
+}
+
+.publish__hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
 }
 </style>

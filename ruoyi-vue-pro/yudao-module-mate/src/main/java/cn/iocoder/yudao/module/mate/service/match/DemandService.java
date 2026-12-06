@@ -4,6 +4,7 @@ import cn.iocoder.yudao.module.mate.dal.dataobject.match.MateDemandDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.match.MateSignupDO;
 import cn.iocoder.yudao.module.mate.framework.web.CursorPage;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -80,4 +81,33 @@ public interface DemandService {
 
     /** 内部服务使用，不做用户归属校验 */
     List<MateSignupDO> listSignups(Long demandId);
+
+    // ==================== 拼单/团购：直接参与（先到先得） ====================
+
+    /**
+     * 可参与拼单：招募中、直接参与模式、名额未满、未到截止时间，
+     * 且排除自己发起的、以及我已经参与/待审核的。
+     */
+    CursorPage<MateDemandDO> cursorPageJoinable(String cursor, int size, String cityCode,
+                                                String activityType, Long viewerId);
+
+    /**
+     * 直接参与拼单：校验资格 → 抢名额（CAS）→ 落参与关系 → 满员自动成团。
+     * 重复参与、已满员、已结束/截止、自己发起、认证不足都会被明确拦下。
+     */
+    MateDemandDO joinDemand(Long userId, Long demandId);
+
+    /** 参与资格预检：前端据此决定按钮文案与禁用原因，与 joinDemand 用同一套规则 */
+    JoinEligibility checkJoin(Long demandId, Long userId);
+
+    /** 参与者名单（公开信息，用于详情页展示“谁在拼”） */
+    List<Participant> listParticipants(Long demandId);
+
+    /** 资格预检结果：canJoin=false 时 reason 可直接展示给用户 */
+    record JoinEligibility(boolean canJoin, String reason, Integer joinMode, Integer status,
+                           Integer needCount, Integer joinedCount, Integer remain,
+                           Integer myStatus, LocalDateTime deadline) {}
+
+    /** 参与者公开信息 */
+    record Participant(Long userId, String nickname, String avatarUrl, LocalDateTime joinedAt) {}
 }

@@ -43,8 +43,28 @@ describe('混合模式后端路径映射', () => {
     }
   })
 
-  it('订单物流进度与待发货数量走真后端，落 Mock 会得到空数据', () => {
-    for (const url of ['/goods-orders/G009DDAC80B7595F5BCE1715A/tracks', '/goods-orders/to-ship/count']) {
+  it('拼单入口走真后端，/demands/joinable 不能被当成需求详情', () => {
+    const cfg = config('/demands/joinable', 'get')
+    cfg.params = { size: 10 }
+    expect(adaptHybridRequest(cfg)).toBe(true)
+    expect(cfg.url).toBe('/demands/joinable')
+    expect(cfg.baseURL).toBe('/api/v1')
+    // 必须是列表类型：落成 detail 会把游标分页对象当成单个需求归一化
+    expect(cfg.__hybridV1Type).toBe('demand-list')
+
+    for (const [url, method] of [
+      ['/demands/66/join', 'post'],
+      ['/demands/66/join-eligibility', 'get'],
+      ['/demands/66/participants', 'get']
+    ]) {
+      const item = config(url, method)
+      expect(adaptHybridRequest(item), `${method} ${url}`).toBe(true)
+      expect(item.url, `${method} ${url}`).toBe(url)
+      expect(item.baseURL).toBe('/api/v1')
+    }
+  })
+
+  it('订单物流进度与待发货数量走真后端，落 Mock 会得到空数据', () => {    for (const url of ['/goods-orders/G009DDAC80B7595F5BCE1715A/tracks', '/goods-orders/to-ship/count']) {
       const cfg = config(url, 'get')
       expect(adaptHybridRequest(cfg), url).toBe(true)
       expect(cfg.url).toBe(url)

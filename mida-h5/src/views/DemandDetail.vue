@@ -39,6 +39,7 @@
             <div class="detail__row"><span class="muted">性别限制</span><span>{{ genderText }}</span></div>
             <div class="detail__row"><span class="muted">报名门槛</span><span>{{ levelNeeded }}</span></div>
             <div class="detail__row"><span class="muted">费用方式</span><span>{{ feeText }}</span></div>
+            <div class="detail__row"><span class="muted">参与方式</span><span>{{ joinModeText }}</span></div>
           </div>
           <div v-if="demand.description" class="detail__desc">{{ demand.description }}</div>
           <div v-if="!auditing && !closed" class="detail__tools">
@@ -90,17 +91,33 @@
           <span v-else class="detail__progress-done">人数已满</span>
         </div>
         <p v-if="expiryHint" class="detail__progress-hint">{{ expiryHint }}</p>
+        <p v-if="isDirectJoin" class="detail__progress-hint">
+          先到先得：参与即占一个名额，满员自动成团；取消参与会释放名额。
+        </p>
+      </div>
+    </div>
+
+    <div v-if="demand && isDirectJoin && participants.length" class="section">
+      <div class="card">
+        <div class="detail__section-title">已参与 {{ participants.length }} 人</div>
+        <div class="detail__members">
+          <div v-for="p in participants" :key="p.userId" class="detail__member">
+            <UserAvatar :src="p.avatarUrl || ''" :name="p.nickname || '觅'" :size="38" />
+            <span class="detail__member-name">{{ p.nickname || `用户 ${p.userId}` }}</span>
+            <van-tag v-if="String(p.userId) === String(userStore.userId)" size="mini" plain type="primary">我</van-tag>
+          </div>
+        </div>
       </div>
     </div>
 
     <div v-if="demand && isOwner" class="section">
       <div class="card">
-        <div class="detail__section-title">报名审核（发起者可见）</div>
+        <div class="detail__section-title">{{ isDirectJoin ? '参与者（发起者可见）' : '报名审核（发起者可见）' }}</div>
         <CursorList
           ref="signupListRef"
           :fetcher="fetchSignups"
           row-key="signupId"
-          empty-text="还没有人报名"
+          :empty-text="isDirectJoin ? '还没有人参与' : '还没有人报名'"
           class="detail__signups"
         >
           <template #item="{ item }">
@@ -131,9 +148,23 @@
 
     <div v-if="demand" class="bottom-bar">
       <div class="detail__action">
-        <div class="detail__quota muted">剩余名额 {{ remainSeats }}</div>
+        <div class="detail__quota muted">
+          <span>剩余名额 {{ remainSeats }}</span>
+          <span v-if="isDirectJoin && !isOwner && joinHint" class="detail__quota-hint"> · {{ joinHint }}</span>
+        </div>
         <van-button
-          v-if="!isOwner"
+          v-if="!isOwner && isDirectJoin"
+          type="primary"
+          round
+          :plain="myJoined"
+          :disabled="joinDisabled"
+          :loading="actionLoading"
+          @click="onJoinAction"
+        >
+          {{ joinActionText }}
+        </van-button>
+        <van-button
+          v-else-if="!isOwner"
           type="primary"
           round
           :disabled="actionDisabled"
@@ -219,7 +250,8 @@ import CursorList from '@/components/CursorList.vue'
 import StateView from '@/components/StateView.vue'
 import ReportPopup from '@/components/ReportPopup.vue'
 import ShareToFriendPopup from '@/components/ShareToFriendPopup.vue'
-import { auditSignup, deleteDemand, formDemand, getDemand, getDemandProgress, listSignups, quitDemand, signupDemand } from '@/api/demand'
+import UserAvatar from '@/components/UserAvatar.vue'
+import { auditSignup, deleteDemand, formDemand, getDemand, getDemandProgress, getJoinEligibility, joinDemand, listParticipants, listSignups, quitDemand, signupDemand } from '@/api/demand'
 import { getUserCard } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
 import {
@@ -252,8 +284,40 @@ const publisherLoading = ref(false)
 const publisherError = ref('')
 const progress = ref({ joined: 0, need: 0, lack: 0, percent: 0 })
 const deleting = ref(false)
+const eligibility = ref(null)
+const participants = ref([])
 
 const isOwner = computed(() => String(demand.value?.publisherId || '') === String(userStore.userId || ''))
+// 1=报名审核(默认) 2=直接参与拼单；老数据没有 joinMode 时按报名审核处理
+const isDirectJoin = computed(() => Number(demand.value?.joinMode) === 2)
+const joinModeText = computed(() =>
+  isDirectJoin.value ? '直接参与 · 先到先得' : '报名审核 · 发起者通过后占位'
+)
+const myJoined = computed(
+  () => Number(eligibility.value?.myStatus ?? signupStatus.value) === 1
+)
+const joinDisabled = computed(() => {
+  if (actionLoading.value) return true
+  // 已参与的按钮是"取消参与"，任何状态下都该可点
+  if (myJoined.value) return false
+  return !eligibility.value?.canJoin
+})
+const joinHint = computed(() => {
+  if (myJoined.value) return '你已在拼单里'
+  return eligibility.value?.reason || ''
+})
+const joinActionText = computed(() => {
+  if (myJoined.value) return '取消参与'
+  if (eligibility.value?.canJoin) return '立即参与拼单'
+  const reason = eligibility.value?.reason || ''
+  // 按钮上只放短文案，完整原因在上面那行提示里
+  if (reason.includes('成团')) return '已成团'
+  if (reason.includes('已满') || reason.includes('名额已满')) return '名额已满'
+  if (reason.includes('截止')) return '拼单已截止'
+  if (reason.includes('结束')) return '拼单已结束'
+  if (reason.includes('审核')) return '审核中'
+  return reason ? '暂不可参与' : '立即参与拼单'
+})
 
 // 只有审核中(1)/已驳回(7)/招募中(2)能改；成团后改条件会影响已报名的人
 const canEdit = computed(
@@ -331,7 +395,7 @@ async function load() {
     demand.value = data?.demand || null
     // 报名状态由详情接口一并返回，不再拉报名列表反查（非参与者拉列表会 1004 弹「无权访问该资源」）
     signupStatus.value = data?.signupStatus ?? null
-    await Promise.all([loadPublisher(), loadProgress()])
+    await Promise.all([loadPublisher(), loadProgress(), loadJoinState()])
     // 审核中每隔一段时间自动拉一次：管理员在后台通过后，用户端不刷新也能看到状态变化
     if (auditing.value) {
       startAuditPolling()
@@ -371,7 +435,7 @@ function startAuditPolling() {
         stopAuditPolling()
         if (after === 2) showSuccessToast('审核已通过，需求已在广场展示')
         if (after === 7) showToast('需求被驳回，请按原因修改后重新提交')
-        await Promise.all([loadPublisher(), loadProgress()])
+        await Promise.all([loadPublisher(), loadProgress(), loadJoinState()])
       }
     } catch (e) {
       // 轮询失败静默处理，不打断用户阅读
@@ -444,6 +508,79 @@ function onShare() {
 
 function fetchSignups({ cursor, size }) {
   return listSignups(demandId, { cursor, size })
+}
+
+/**
+ * 直接参与模式才需要资格预检与参与者名单：
+ * 预检只对"非发起者"发起，发起者自己看名单即可。
+ */
+async function loadJoinState() {
+  if (!demand.value || !isDirectJoin.value) {
+    eligibility.value = null
+    participants.value = []
+    return
+  }
+  try {
+    participants.value = await listParticipants(demandId)
+  } catch (e) {
+    participants.value = []
+  }
+  if (isOwner.value) {
+    eligibility.value = null
+    return
+  }
+  try {
+    eligibility.value = await getJoinEligibility(demandId)
+  } catch (e) {
+    // 预检失败不影响浏览，按钮退回"暂不可参与"，真正点击时后端还会再校验一次
+    eligibility.value = null
+  }
+}
+
+async function onJoinAction() {
+  if (myJoined.value) {
+    await onCancelJoin()
+    return
+  }
+  if (!eligibility.value?.canJoin) {
+    showToast(eligibility.value?.reason || '当前不可参与')
+    return
+  }
+  actionLoading.value = true
+  try {
+    const updated = await joinDemand(demandId)
+    const formed = Number(updated?.status) === 3
+    showSuccessToast(formed ? '参与成功，拼单已成团！' : '已参与拼单，等其他人一起拼')
+    await load()
+  } catch (e) {
+    // 2001 是重复提交（幂等键命中），结果其实已经成功了，不打扰用户
+    if (e.code !== 2001) showToast(e.message)
+    await loadJoinState()
+  } finally {
+    actionLoading.value = false
+  }
+}
+
+async function onCancelJoin() {
+  try {
+    await showDialog({
+      title: '取消参与',
+      message: '取消后名额会释放给其他人；如果这单已经成团，会退回招募中继续拼。确认取消？',
+      showCancelButton: true
+    })
+  } catch (e) {
+    return
+  }
+  actionLoading.value = true
+  try {
+    await quitDemand(demandId)
+    showSuccessToast('已取消参与，名额已释放')
+    await load()
+  } catch (e) {
+    showToast(e.message)
+  } finally {
+    actionLoading.value = false
+  }
 }
 
 function onPrimaryAction() {
@@ -746,6 +883,34 @@ onMounted(async () => {
 
 .detail__quota {
   font-size: 12px;
+}
+
+.detail__quota-hint {
+  color: #ff7a45;
+}
+
+.detail__members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 18px;
+  margin-top: 12px;
+}
+
+.detail__member {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 72px;
+}
+
+.detail__member-name {
+  font-size: 12px;
+  color: #4e5969;
+  max-width: 72px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .detail__popup {

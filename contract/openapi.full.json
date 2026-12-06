@@ -2483,7 +2483,7 @@
         "tags": [
           "用户端 - 搭子需求"
         ],
-        "summary": "报名",
+        "summary": "报名（审核制需求）",
         "operationId": "signup",
         "parameters": [
           {
@@ -2512,6 +2512,38 @@
               "*/*": {
                 "schema": {
                   "$ref": "#/components/schemas/CommonResultLong"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/demands/{id}/join": {
+      "post": {
+        "tags": [
+          "用户端 - 搭子需求"
+        ],
+        "summary": "直接参与拼单（先到先得，满员自动成团）",
+        "operationId": "join",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommonResultMateDemandDO"
                 }
               }
             }
@@ -4176,6 +4208,127 @@
               "*/*": {
                 "schema": {
                   "$ref": "#/components/schemas/CommonResultProgressRespVO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/demands/{id}/participants": {
+      "get": {
+        "tags": [
+          "用户端 - 搭子需求"
+        ],
+        "summary": "拼单参与者名单（公开）",
+        "operationId": "participants",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommonResultListParticipant"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/demands/{id}/join-eligibility": {
+      "get": {
+        "tags": [
+          "用户端 - 搭子需求"
+        ],
+        "summary": "拼单参与资格预检（能否参与 + 原因 + 剩余名额）",
+        "operationId": "joinEligibility",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommonResultJoinEligibility"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/demands/joinable": {
+      "get": {
+        "tags": [
+          "用户端 - 搭子需求"
+        ],
+        "summary": "可参与拼单列表（游标分页，先到先得）",
+        "operationId": "joinable",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 10
+            }
+          },
+          {
+            "name": "cityCode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "activityType",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommonResultCursorResultMateDemandDO"
                 }
               }
             }
@@ -6406,6 +6559,21 @@
           }
         }
       },
+      "CommonResultJoinEligibility": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "msg": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/JoinEligibility"
+          }
+        }
+      },
       "CommonResultLikeRespVO": {
         "type": "object",
         "properties": {
@@ -6471,6 +6639,24 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/PackageVO"
+            }
+          }
+        }
+      },
+      "CommonResultListParticipant": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "msg": {
+            "type": "string"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Participant"
             }
           }
         }
@@ -6555,6 +6741,21 @@
           },
           "data": {
             "$ref": "#/components/schemas/MatchListVO"
+          }
+        }
+      },
+      "CommonResultMateDemandDO": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "msg": {
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/MateDemandDO"
           }
         }
       },
@@ -7203,6 +7404,10 @@
             "format": "int32"
           },
           "feeMode": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "joinMode": {
             "type": "integer",
             "format": "int32"
           },
@@ -8325,6 +8530,45 @@
           }
         }
       },
+      "JoinEligibility": {
+        "type": "object",
+        "properties": {
+          "canJoin": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "joinMode": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "needCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "joinedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "remain": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "myStatus": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "deadline": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "LikeRespVO": {
         "type": "object",
         "properties": {
@@ -8509,6 +8753,10 @@
             "format": "int32"
           },
           "feeMode": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "joinMode": {
             "type": "integer",
             "format": "int32"
           },
@@ -9092,6 +9340,25 @@
           "list",
           "total"
         ]
+      },
+      "Participant": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "nickname": {
+            "type": "string"
+          },
+          "avatarUrl": {
+            "type": "string"
+          },
+          "joinedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       },
       "PasswordLoginReqVO": {
         "type": "object",
@@ -10264,6 +10531,10 @@
             "format": "int32"
           },
           "feeMode": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "joinMode": {
             "type": "integer",
             "format": "int32"
           },
