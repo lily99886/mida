@@ -183,8 +183,8 @@
           QQ邮箱验证码是真实发送的，请检查收件箱和垃圾邮件；发件服务未配置时接口会直接报错，不会假装发送。
         </template>
         <template v-else-if="devSmsHint">
-          <!-- 后端 AuthServiceImpl.MOCK_SMS_CODE 是固定值，写清楚比"看日志"更好用 -->
-          演示环境手机号验证码固定为 <b>123456</b>（5 分钟内有效），不需要真实短信。
+          <!-- 必须与后端 AuthServiceImpl.MOCK_SMS_CODE 一致；点「获取验证码」后会自动填入 -->
+          演示环境手机号验证码固定为 <b>{{ DEV_SMS_CODE }}</b>（5 分钟内有效），点「获取验证码」会自动填入。
         </template>
         <template v-else>
           验证码将通过短信发送，请注意查收。
@@ -209,12 +209,15 @@ const userStore = useUserStore()
 const mode = ref('login')
 const loginMethod = ref('phone')
 const mockMode = String(import.meta.env.VITE_MOCK).toLowerCase() === 'true'
+// 开发环境后端使用固定验证码（AuthServiceImpl.MOCK_SMS_CODE = 123456），
+// 发码成功后由页面自动填入，避免"提示写着 A、前端却填 B"这类误伤。
+const DEV_SMS_CODE = '123456'
 // 开发/演示构建才明示固定验证码，生产打包不留这段提示
 const devSmsHint = Boolean(import.meta.env.DEV)
 // Mock 模式下预填体验账号，本地打开页面直接点登录即可，不用手输手机号和验证码
 const form = reactive({
   phone: mockMode ? '13800000000' : '',
-  code: mockMode ? '123456' : '',
+  code: mockMode ? DEV_SMS_CODE : '',
   nickname: ''
 })
 const emailForm = reactive({ email: '', code: '', phone: '', smsCode: '' })
@@ -300,7 +303,11 @@ async function onSendCode() {
   try {
     const data = await sendSmsCode(form.phone)
     if (data === true || data?.sent) {
-      showSuccessToast('验证码已发送')
+      // 开发环境后端是固定码：直接回填，用户不用抄、也不会被页面提示带偏
+      if (devSmsHint && !mockMode) {
+        form.code = DEV_SMS_CODE
+      }
+      showSuccessToast(devSmsHint && !mockMode ? '验证码已发送并自动填入' : '验证码已发送')
       startPhoneCountdown()
     } else {
       showToast('验证码发送失败，请稍后重试')
@@ -454,7 +461,9 @@ async function onSubmit() {
     await userStore.login({ phone: form.phone, code: form.code })
     finishLogin(mode.value === 'register' ? '注册成功' : '登录成功')
   } catch (e) {
-    showToast(e.message)
+    // 后端的"验证码错误或已过期"对用户没有指导性：大概率是没先获取验证码，或已过 5 分钟
+    const msg = String(e?.message || '')
+    showToast(/验证码/.test(msg) ? '验证码已过期或未获取，请先点「获取验证码」' : msg)
   } finally {
     submitting.value = false
   }
