@@ -2,10 +2,14 @@ package cn.iocoder.yudao.module.mate.service.risk;
 
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.mate.dal.dataobject.risk.RiskBlacklistDO;
+import cn.iocoder.yudao.module.mate.dal.dataobject.risk.RiskDispositionDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.risk.RiskReportDO;
 import cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskBlacklistMapper;
+import cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskDispositionMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskReportMapper;
+import cn.hutool.core.util.StrUtil;
 import cn.iocoder.yudao.module.mate.service.goods.GoodsService;
 import cn.iocoder.yudao.module.mate.service.match.DemandService;
 import cn.iocoder.yudao.module.mate.service.moment.MomentPostService;
@@ -44,6 +48,8 @@ public class ReportServiceImpl implements ReportService {
     private RiskReportMapper reportMapper;
     @Resource
     private RiskBlacklistMapper blacklistMapper;
+    @Resource
+    private RiskDispositionMapper dispositionMapper;
     @Resource
     private DemandService demandService;
     @Resource
@@ -120,8 +126,9 @@ public class ReportServiceImpl implements ReportService {
         // 处置联动：查实即让被举报内容在用户端消失
         String reason = "举报查实，内容已被平台下架（处理人:" + operator + "）";
         if (report.getTargetType() == TARGET_USER) {
-            // 1 用户 → 拉黑账号
-            addBlacklist(report.getTargetId(), 3, "举报查实:" + operator);
+            // 1 用户 → 拉黑账号（流水里带上操作人，管理端"查看"能看到是谁处理的）
+            addBlacklist(report.getTargetId(), 3, "举报查实:" + operator,
+                    SecurityFrameworkUtils.getLoginUserId(), operator);
         } else if (report.getTargetType() == TARGET_DEMAND) {
             demandService.takedownDemand(report.getTargetId(), reason);
         } else if (report.getTargetType() == TARGET_GOODS) {
@@ -166,15 +173,56 @@ public class ReportServiceImpl implements ReportService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void addBlacklist(Long userId, Integer type, String reason) {
-        blacklistMapper.insert(RiskBlacklistDO.builder()
-                .userId(userId).type(type).reason(reason)
-                .build());
+        addBlacklist(userId, type, reason, null, null);
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void addBlacklist(Long userId, Integer type, String reason, Long operatorId, String operatorName) {
+        blacklistMapper.insert(RiskBlacklistDO.builder()
+                .userId(userId).type(type).reason(reason)
+                .build());
+        recordDisposition(userId, dispositionAction(type), reason, operatorId, operatorName);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
     public void removeBlacklist(Long userId) {
+        removeBlacklist(userId, null, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void removeBlacklist(Long userId, Long operatorId, String operatorName) {
         blacklistMapper.delete(new LambdaQueryWrapper<RiskBlacklistDO>()
                 .eq(RiskBlacklistDO::getUserId, userId));
+        // 解封也要留痕：risk_blacklist 这一行被真删了，只有流水能证明"确实解封过"
+        recordDisposition(userId, RiskDispositionDO.ACTION_UNBAN, "解除封禁", operatorId, operatorName);
+    }
+
+    private int dispositionAction(Integer blacklistType) {
+        return switch (blacklistType == null ? 3 : blacklistType) {
+            case 1 -> RiskDispositionDO.ACTION_LIMIT_SPEAK;
+            case 2 -> RiskDispositionDO.ACTION_LIMIT_TRADE;
+            default -> RiskDispositionDO.ACTION_BAN;
+        };
+    }
+
+    /**
+     * 处置流水落库。reason 超出列宽时截断，宁可少写几个字也不能让审计写入把整笔处置回滚。
+     */
+    private void recordDisposition(Long userId, int action, String reason, Long operatorId, String operatorName) {
+        if (userId == null) {
+            return;
+        }
+        dispositionMapper.insert(RiskDispositionDO.builder()
+                .userId(userId)
+                .action(action)
+                .reason(StrUtil.maxLength(StrUtil.blankToDefault(reason, ""), 250))
+                .operatorId(operatorId)
+                .operatorName(StrUtil.maxLength(StrUtil.blankToDefault(operatorName, ""), 64))
+                .build());
     }
 }

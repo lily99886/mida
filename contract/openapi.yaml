@@ -19,6 +19,7 @@ servers:
 
 tags:
   - name: "AdminDemandController"
+  - name: "AdminUserController"
   - name: "AppImageController"
   - name: "AppNearbyController"
   - name: "AppUserController"
@@ -201,6 +202,21 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiResponse'
+  "/admin-api/mate/risk/disposition/list":
+    get:
+      tags: ["M6 风控(后台)"]
+      summary: "用户处置流水（谁在什么时候封禁/解封）"
+      operationId: "AdminRiskController_GET_admin-api_mate_risk_disposition_list"
+      x-module: "M6"
+      x-auth: "bearer"
+      x-idempotent: false
+      responses:
+        '200':
+          description: "用户处置流水（谁在什么时候封禁/解封）"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
   "/admin-api/mate/risk/event/list":
     get:
       tags: ["M6 风控(后台)"]
@@ -269,6 +285,42 @@ paths:
       responses:
         '200':
           description: "风险评分(供转账准入/测试)"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/admin-api/mate/user/page":
+    get:
+      tags: ["AdminUserController"]
+      summary: "平台用户分页（支持用户 ID 精确 / 昵称模糊）"
+      operationId: "AdminUserController_GET_admin-api_mate_user_page"
+      x-module: "M0"
+      x-auth: "bearer"
+      x-idempotent: false
+      responses:
+        '200':
+          description: "平台用户分页（支持用户 ID 精确 / 昵称模糊）"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/admin-api/mate/user/{id}":
+    get:
+      tags: ["AdminUserController"]
+      summary: "平台用户详情（含封禁状态与最近认证）"
+      operationId: "AdminUserController_GET_admin-api_mate_user_id"
+      x-module: "M0"
+      x-auth: "bearer"
+      x-idempotent: false
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: "平台用户详情（含封禁状态与最近认证）"
           content:
             application/json:
               schema:

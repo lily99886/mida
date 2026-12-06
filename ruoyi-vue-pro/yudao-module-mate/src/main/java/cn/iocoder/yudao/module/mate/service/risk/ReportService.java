@@ -18,5 +18,13 @@ public interface ReportService {
 
     void addBlacklist(Long userId, Integer type, String reason);
 
+    /**
+     * 带操作人的封禁：多写一条 {@code risk_disposition} 流水，
+     * 这样管理端"点查看"能看到"谁在什么时候因为什么封了我"。
+     */
+    void addBlacklist(Long userId, Integer type, String reason, Long operatorId, String operatorName);
+
     void removeBlacklist(Long userId);
+
+    void removeBlacklist(Long userId, Long operatorId, String operatorName);
 }

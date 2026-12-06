@@ -4,8 +4,10 @@ import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
+import cn.iocoder.yudao.module.mate.dal.dataobject.risk.RiskDispositionDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.risk.RiskEventDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.risk.RiskReportDO;
+import cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskDispositionMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskEventMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskReportMapper;
 import cn.iocoder.yudao.module.mate.service.risk.ReportService;
@@ -55,6 +57,8 @@ public class AdminRiskController {
     @Resource
     private RiskEventMapper riskEventMapper;
     @Resource
+    private RiskDispositionMapper dispositionMapper;
+    @Resource
     private RiskReportMapper riskReportMapper;
 
     @Schema(name = "AdminRiskReviewReqVO")
@@ -84,7 +88,8 @@ public class AdminRiskController {
     @Operation(summary = "加入黑名单")
     @PreAuthorize("@ss.hasPermission('mate:risk:blacklist')")
     public CommonResult<Boolean> addBlacklist(@Valid @RequestBody BlacklistReqVO reqVO) {
-        reportService.addBlacklist(reqVO.userId(), reqVO.type() == null ? 3 : reqVO.type(), reqVO.reason());
+        reportService.addBlacklist(reqVO.userId(), reqVO.type() == null ? 3 : reqVO.type(), reqVO.reason(),
+                SecurityFrameworkUtils.getLoginUserId(), SecurityFrameworkUtils.getLoginUserNickname());
         return success(true);
     }
 
@@ -92,8 +97,17 @@ public class AdminRiskController {
     @Operation(summary = "移出黑名单")
     @PreAuthorize("@ss.hasPermission('mate:risk:blacklist')")
     public CommonResult<Boolean> removeBlacklist(@RequestParam Long userId) {
-        reportService.removeBlacklist(userId);
+        reportService.removeBlacklist(userId,
+                SecurityFrameworkUtils.getLoginUserId(), SecurityFrameworkUtils.getLoginUserNickname());
         return success(true);
+    }
+
+    @GetMapping("/disposition/list")
+    @Operation(summary = "用户处置流水（谁在什么时候封禁/解封）")
+    @PreAuthorize("@ss.hasPermission('mate:risk:query')")
+    public CommonResult<PageResult<RiskDispositionDO>> dispositionList(@Valid PageParam pageParam,
+                                                                      @RequestParam Long userId) {
+        return success(dispositionMapper.selectPageByUser(pageParam, userId));
     }
 
     @GetMapping("/event/list")

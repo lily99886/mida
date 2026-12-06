@@ -6,6 +6,8 @@ import cn.iocoder.yudao.module.mate.dal.dataobject.goods.GoodsItemDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.im.ImSessionDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.match.MateDemandDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.moment.MomentPostDO;
+import cn.iocoder.yudao.module.mate.dal.dataobject.risk.RiskBlacklistDO;
+import cn.iocoder.yudao.module.mate.dal.dataobject.risk.RiskDispositionDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.risk.RiskReportDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.trade.WalletTransferDO;
 import cn.iocoder.yudao.module.mate.dal.mysql.auth.SysUserMapper;
@@ -14,6 +16,7 @@ import cn.iocoder.yudao.module.mate.dal.mysql.im.ImSessionMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.match.MateDemandMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.moment.MomentPostMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskBlacklistMapper;
+import cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskDispositionMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskReportMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.trade.WalletTransferMapper;
 import cn.iocoder.yudao.module.mate.service.goods.GoodsService;
@@ -46,6 +49,8 @@ class ReportServiceImplTest {
     private RiskReportMapper reportMapper;
     @Mock
     private RiskBlacklistMapper blacklistMapper;
+    @Mock
+    private RiskDispositionMapper dispositionMapper;
     @Mock
     private DemandService demandService;
     @Mock
@@ -110,6 +115,26 @@ class ReportServiceImplTest {
         verify(walletTransferMapper).selectById(TARGET);
         verify(goodsItemMapper).selectById(TARGET);
         verify(mateDemandMapper).selectById(TARGET);
+    }
+
+    /**
+     * 封禁必须写处置流水：risk_blacklist 解封时会被物理删除，
+     * 只有流水能证明"谁在什么时候因为什么封了这个人"。
+     */
+    @Test
+    void banWritesDispositionLog() {
+        reportService.addBlacklist(TARGET, 3, "举报查实", 1L, "admin");
+
+        verify(blacklistMapper).insert(any(RiskBlacklistDO.class));
+        verify(dispositionMapper).insert(any(RiskDispositionDO.class));
+    }
+
+    @Test
+    void unbanAlsoWritesDispositionLog() {
+        reportService.removeBlacklist(TARGET, 1L, "admin");
+
+        verify(blacklistMapper).delete(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        verify(dispositionMapper).insert(any(RiskDispositionDO.class));
     }
 
     @Test

@@ -15,6 +15,18 @@ public interface AuthRecordMapper extends BaseMapperX<AuthRecordDO> {
                 .eq(AuthRecordDO::getReportNo, reportNo));
     }
 
+    /**
+     * 某用户最近一条认证记录（不分类型、不限结论）。
+     * 管理端用户列表要用"最近认证时间"做列，不能把 authType 传成 null——
+     * {@code selectLatest} 用的是 eq，null 会拼成 {@code auth_type = null} 查不到任何行。
+     */
+    default AuthRecordDO selectLatestByUser(Long userId) {
+        return selectOne(new LambdaQueryWrapperX<AuthRecordDO>()
+                .eq(AuthRecordDO::getUserId, userId)
+                .orderByDesc(AuthRecordDO::getRecordId)
+                .last("LIMIT 1"));
+    }
+
     default PageResult<AuthRecordDO> selectPage(PageParam pageParam, Integer verifyResult) {
         return selectPage(pageParam, new LambdaQueryWrapperX<AuthRecordDO>()
                 .eqIfPresent(AuthRecordDO::getVerifyResult, verifyResult)
