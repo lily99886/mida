@@ -36,6 +36,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -130,26 +131,35 @@ class DemandServiceImplTest {
     }
 
     @Test
-    void quitUserCanSignupAgain() {
-        // 退出(3)/被拒(2)之后必须能重新报名，否则"退出"变成不可逆操作
+    void quitUserCanJoinAgain() {
+        // 退出(3)/被拒(2)之后必须能重新参与：统一先到先得后，"报名"就是"直接参与"，
+        // 重新点一次立刻占名额回到已参与，不会再出现"等发起者审核"的中间态
         MateDemandDO demand = MateDemandDO.builder().demandId(DEMAND_ID).publisherId(OWNER)
                 .status(DemandStatusEnum.RECRUITING.getStatus()).needCount(3).joinedCount(1)
                 .authLimit(1).genderLimit(0).build();
-        when(demandMapper.selectById(DEMAND_ID)).thenReturn(demand);
+        MateDemandDO after = MateDemandDO.builder().demandId(DEMAND_ID).publisherId(OWNER)
+                .status(DemandStatusEnum.RECRUITING.getStatus()).needCount(3).joinedCount(2)
+                .authLimit(1).genderLimit(0).build();
+        // getDemand / 锁内重读 / 落库后回读，三次都拿同一份需求，最后回读给到占位后的状态
+        when(demandMapper.selectById(DEMAND_ID)).thenReturn(demand, demand, after);
         when(sysUserMapper.selectById(OTHER)).thenReturn(
                 SysUserDO.builder()
                         .userId(OTHER).authLevel(3).creditScore(700).gender(1).build());
         when(signupMapper.selectByDemandAndUser(DEMAND_ID, OTHER)).thenReturn(
                 MateSignupDO.builder().signupId(9001L).demandId(DEMAND_ID).userId(OTHER)
                         .auditStatus(3).message("old").build());
+        when(demandMapper.increaseJoinedIfRoom(DEMAND_ID)).thenReturn(1);
+        when(demandMapper.markFormedIfFull(DEMAND_ID)).thenReturn(0);
 
         Long signupId = demandService.signup(OTHER, DEMAND_ID, "第二次报名");
 
         assertEquals(9001L, signupId);
         ArgumentCaptor<MateSignupDO> captor = ArgumentCaptor.forClass(MateSignupDO.class);
-        verify(signupMapper).updateById(captor.capture());
-        assertEquals(0, captor.getValue().getAuditStatus());
-        assertEquals("第二次报名", captor.getValue().getMessage());
+        verify(signupMapper, atLeast(2)).updateById(captor.capture());
+        // 第一次把退出记录改回"已参与"(1)，第二次把留言补上
+        assertEquals(1, captor.getAllValues().get(0).getAuditStatus());
+        assertEquals("第二次报名",
+                captor.getAllValues().get(captor.getAllValues().size() - 1).getMessage());
     }
 
     @Test
@@ -423,7 +433,7 @@ class DemandServiceImplTest {
                         .auditStatus(1).build());
         DemandService.JoinEligibility joined = demandService.checkJoin(DEMAND_ID, OTHER);
         assertEquals(false, joined.canJoin());
-        assertEquals("你已参与该拼单", joined.reason());
+        assertEquals("你已参与", joined.reason());
         assertEquals(1, joined.myStatus());
     }
 }

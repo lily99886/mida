@@ -1,5 +1,6 @@
 node_modules
-dist
+# 构建产物：dist 及临时校验目录（dist_verify 等）都不入库
+dist*
 .DS_Store
 *.local
 .vscode

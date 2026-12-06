@@ -37,7 +37,7 @@
             <div class="detail__row"><span class="muted">地点</span><span>{{ demand.locationName }}</span></div>
             <div class="detail__row"><span class="muted">人数</span><span>{{ demand.joinedCount ?? 1 }} / {{ demand.needCount }}</span></div>
             <div class="detail__row"><span class="muted">性别限制</span><span>{{ genderText }}</span></div>
-            <div class="detail__row"><span class="muted">报名门槛</span><span>{{ levelNeeded }}</span></div>
+            <div class="detail__row"><span class="muted">参与门槛</span><span>{{ levelNeeded }}</span></div>
             <div class="detail__row"><span class="muted">费用方式</span><span>{{ feeText }}</span></div>
             <div class="detail__row"><span class="muted">参与方式</span><span>{{ joinModeText }}</span></div>
           </div>
@@ -91,13 +91,13 @@
           <span v-else class="detail__progress-done">人数已满</span>
         </div>
         <p v-if="expiryHint" class="detail__progress-hint">{{ expiryHint }}</p>
-        <p v-if="isDirectJoin" class="detail__progress-hint">
+        <p class="detail__progress-hint">
           先到先得：参与即占一个名额，满员自动成团；取消参与会释放名额。
         </p>
       </div>
     </div>
 
-    <div v-if="demand && isDirectJoin && participants.length" class="section">
+    <div v-if="demand && participants.length" class="section">
       <div class="card">
         <div class="detail__section-title">已参与 {{ participants.length }} 人</div>
         <div class="detail__members">
@@ -107,40 +107,7 @@
             <van-tag v-if="String(p.userId) === String(userStore.userId)" size="mini" plain type="primary">我</van-tag>
           </div>
         </div>
-      </div>
-    </div>
-
-    <div v-if="demand && isOwner" class="section">
-      <div class="card">
-        <div class="detail__section-title">{{ isDirectJoin ? '参与者（发起者可见）' : '报名审核（发起者可见）' }}</div>
-        <CursorList
-          ref="signupListRef"
-          :fetcher="fetchSignups"
-          row-key="signupId"
-          :empty-text="isDirectJoin ? '还没有人参与' : '还没有人报名'"
-          class="detail__signups"
-        >
-          <template #item="{ item }">
-            <div class="signup-item">
-              <div class="signup-item__main">
-                <div class="signup-item__name">
-                  {{ item.nickname || item.userId }}
-                  <van-tag size="mini" plain type="primary">L{{ item.authLevel }}</van-tag>
-                  <van-tag size="mini" plain>信用 {{ item.creditScore ?? '—' }}</van-tag>
-                </div>
-                <div v-if="item.message" class="muted">{{ item.message }}</div>
-              </div>
-              <div class="signup-item__actions">
-                <template v-if="Number(item.auditStatus) === 0">
-                  <van-button size="mini" type="primary" @click="onAudit(item, 1)">通过</van-button>
-                  <van-button size="mini" plain @click="onAudit(item, 2)">拒绝</van-button>
-                </template>
-                <van-tag v-else plain>{{ signupText(item.auditStatus) }}</van-tag>
-              </div>
-            </div>
-          </template>
-        </CursorList>
-        <div v-if="canForm" class="detail__form">
+        <div v-if="canForm && isOwner" class="detail__form">
           <van-button size="small" type="primary" plain @click="onForm">手动成团</van-button>
         </div>
       </div>
@@ -150,10 +117,10 @@
       <div class="detail__action">
         <div class="detail__quota muted">
           <span>剩余名额 {{ remainSeats }}</span>
-          <span v-if="isDirectJoin && !isOwner && joinHint" class="detail__quota-hint"> · {{ joinHint }}</span>
+          <span v-if="!isOwner && joinHint" class="detail__quota-hint"> · {{ joinHint }}</span>
         </div>
         <van-button
-          v-if="!isOwner && isDirectJoin"
+          v-if="!isOwner"
           type="primary"
           round
           :plain="myJoined"
@@ -162,16 +129,6 @@
           @click="onJoinAction"
         >
           {{ joinActionText }}
-        </van-button>
-        <van-button
-          v-else-if="!isOwner"
-          type="primary"
-          round
-          :disabled="actionDisabled"
-          :loading="actionLoading"
-          @click="onPrimaryAction"
-        >
-          {{ primaryActionText }}
         </van-button>
         <template v-else>
           <van-button v-if="auditing" type="primary" round plain disabled>等待管理员审核</van-button>
@@ -214,23 +171,6 @@
       </div>
     </div>
 
-    <van-popup v-model:show="signupPopup" position="bottom" round>
-      <div class="detail__popup">
-        <div class="detail__popup-title">报名留言</div>
-        <van-field
-          v-model="signupMessage"
-          type="textarea"
-          rows="3"
-          maxlength="200"
-          show-word-limit
-          placeholder="简单介绍自己，便于发起者审核"
-        />
-        <van-button type="primary" block round :loading="actionLoading" @click="onSignup">
-          提交报名
-        </van-button>
-      </div>
-    </van-popup>
-
     <ShareToFriendPopup
       v-model:show="shareShow"
       :title="demand?.title || '搭子需求'"
@@ -243,15 +183,14 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showDialog, showSuccessToast, showToast } from 'vant'
-import CursorList from '@/components/CursorList.vue'
 import StateView from '@/components/StateView.vue'
 import ReportPopup from '@/components/ReportPopup.vue'
 import ShareToFriendPopup from '@/components/ShareToFriendPopup.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
-import { auditSignup, deleteDemand, formDemand, getDemand, getDemandProgress, getJoinEligibility, joinDemand, listParticipants, listSignups, quitDemand, signupDemand } from '@/api/demand'
+import { deleteDemand, formDemand, getDemand, getDemandProgress, getJoinEligibility, joinDemand, listParticipants, quitDemand } from '@/api/demand'
 import { getUserCard } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
 import {
@@ -260,7 +199,6 @@ import {
   DEMAND_STATUS_COLOR,
   FEE_MODE,
   GENDER_LIMIT,
-  SIGNUP_STATUS,
   label as enumLabel
 } from '@/constants/enums'
 
@@ -274,9 +212,6 @@ const signupStatus = ref(null)
 const loading = ref(false)
 const error = ref(null)
 const actionLoading = ref(false)
-const signupPopup = ref(false)
-const signupMessage = ref('')
-const signupListRef = ref(null)
 const reportShow = ref(false)
 const shareShow = ref(false)
 const publisher = ref(null)
@@ -288,11 +223,8 @@ const eligibility = ref(null)
 const participants = ref([])
 
 const isOwner = computed(() => String(demand.value?.publisherId || '') === String(userStore.userId || ''))
-// 1=报名审核(默认) 2=直接参与拼单；老数据没有 joinMode 时按报名审核处理
-const isDirectJoin = computed(() => Number(demand.value?.joinMode) === 2)
-const joinModeText = computed(() =>
-  isDirectJoin.value ? '直接参与 · 先到先得' : '报名审核 · 发起者通过后占位'
-)
+// 参与方式全站统一：都是先到先得、满员自动成团，不再区分"报名审核"
+const joinModeText = '直接参与 · 先到先得'
 const myJoined = computed(
   () => Number(eligibility.value?.myStatus ?? signupStatus.value) === 1
 )
@@ -303,20 +235,19 @@ const joinDisabled = computed(() => {
   return !eligibility.value?.canJoin
 })
 const joinHint = computed(() => {
-  if (myJoined.value) return '你已在拼单里'
+  if (myJoined.value) return '你已在名单里'
   return eligibility.value?.reason || ''
 })
 const joinActionText = computed(() => {
   if (myJoined.value) return '取消参与'
-  if (eligibility.value?.canJoin) return '立即参与拼单'
+  if (eligibility.value?.canJoin) return '立即参与'
   const reason = eligibility.value?.reason || ''
   // 按钮上只放短文案，完整原因在上面那行提示里
   if (reason.includes('成团')) return '已成团'
   if (reason.includes('已满') || reason.includes('名额已满')) return '名额已满'
-  if (reason.includes('截止')) return '拼单已截止'
-  if (reason.includes('结束')) return '拼单已结束'
-  if (reason.includes('审核')) return '审核中'
-  return reason ? '暂不可参与' : '立即参与拼单'
+  if (reason.includes('截止')) return '已截止'
+  if (reason.includes('结束')) return '已结束'
+  return reason ? '暂不可参与' : '立即参与'
 })
 
 // 只有审核中(1)/已驳回(7)/招募中(2)能改；成团后改条件会影响已报名的人
@@ -366,25 +297,9 @@ const canForm = computed(() => Number(demand.value?.status) === 2 && remainSeats
 const auditing = computed(() => Number(demand.value?.status) === 1)
 const rejected = computed(() => Number(demand.value?.status) === 7)
 const closed = computed(() => Number(demand.value?.status) === 6)
-const recruitClosed = computed(() => [3, 4, 5, 6, 7].includes(Number(demand.value?.status)))
-const actionDisabled = computed(
-  () => auditing.value || rejected.value || recruitClosed.value || Number(signupStatus.value) === 0
-)
-const primaryActionText = computed(() => {
-  if (auditing.value) return '审核中'
-  if (recruitClosed.value) return '报名已截止'
-  // 这里是"我的报名"在等发起者审核，不是需求本身在审核，文案要区分开
-  if (Number(signupStatus.value) === 0) return '报名审核中'
-  if (Number(signupStatus.value) === 1) return '退出需求'
-  return '报名参加'
-})
 
 function formatTime(value) {
   return value ? String(value).replace('T', ' ').slice(0, 16) : '—'
-}
-
-function signupText(status) {
-  return enumLabel(SIGNUP_STATUS, Number(status), '—')
 }
 
 async function load() {
@@ -506,16 +421,12 @@ function onShare() {
   shareShow.value = true
 }
 
-function fetchSignups({ cursor, size }) {
-  return listSignups(demandId, { cursor, size })
-}
-
 /**
- * 直接参与模式才需要资格预检与参与者名单：
+ * 参与者名单与资格预检：全站统一先到先得，所有类型都要走这一套。
  * 预检只对"非发起者"发起，发起者自己看名单即可。
  */
 async function loadJoinState() {
-  if (!demand.value || !isDirectJoin.value) {
+  if (!demand.value) {
     eligibility.value = null
     participants.value = []
     return
@@ -583,29 +494,6 @@ async function onCancelJoin() {
   }
 }
 
-function onPrimaryAction() {
-  if (Number(signupStatus.value) === 1) {
-    onQuit()
-    return
-  }
-  signupPopup.value = true
-}
-
-async function onSignup() {
-  actionLoading.value = true
-  try {
-    await signupDemand(demandId, { message: signupMessage.value.trim() || undefined })
-    signupPopup.value = false
-    showSuccessToast('报名已提交，等待发起者审核')
-    await load()
-    signupListRef.value?.refresh()
-  } catch (e) {
-    if (e.code !== 2001) showToast(e.message)
-  } finally {
-    actionLoading.value = false
-  }
-}
-
 function goEdit() {
   router.push({ path: '/publish', query: { id: String(demandId) } })
 }
@@ -614,7 +502,7 @@ async function onDelete() {
   try {
     await showDialog({
       title: '删除需求',
-      message: '删除后这条需求在广场和其他人那里都会消失，已报名的搭子会收到通知，确认删除？',
+      message: '删除后这条需求在广场和其他人那里都会消失，已参与的搭子会收到通知，确认删除？',
       showCancelButton: true
     })
   } catch (e) {
@@ -632,33 +520,8 @@ async function onDelete() {
   }
 }
 
-async function onQuit() {
-  await showDialog({ title: '退出需求', message: '退出后名额会释放给候补，确认退出？', showCancelButton: true })
-  actionLoading.value = true
-  try {
-    await quitDemand(demandId)
-    showSuccessToast('已退出')
-    await load()
-  } catch (e) {
-    showToast(e.message)
-  } finally {
-    actionLoading.value = false
-  }
-}
-
-async function onAudit(item, action) {
-  try {
-    const data = await auditSignup(demandId, item.signupId, action)
-    showSuccessToast(data?.formed ? '已通过，人数已满自动成团' : '已处理')
-    await load()
-    signupListRef.value?.refresh()
-  } catch (e) {
-    showToast(e.message)
-  }
-}
-
 async function onForm() {
-  await showDialog({ title: '手动成团', message: '未满员成团后不能再接受报名，确认？', showCancelButton: true })
+  await showDialog({ title: '手动成团', message: '未满员成团后不能再接受参与，确认？', showCancelButton: true })
   try {
     await formDemand(demandId)
     showSuccessToast('已成团')
@@ -679,10 +542,6 @@ function goChat() {
 
 onMounted(async () => {
   await load()
-  if (isOwner.value) {
-    await nextTick()
-    signupListRef.value?.refresh()
-  }
 })
 </script>
 

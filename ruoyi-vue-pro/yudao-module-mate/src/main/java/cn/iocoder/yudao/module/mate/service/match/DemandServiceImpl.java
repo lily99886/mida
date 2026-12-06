@@ -101,16 +101,9 @@ public class DemandServiceImpl implements DemandService {
         }
         demand.setPublisherId(userId);
         demand.setJoinedCount(1);
-        // 未指定参与方式时按活动类型兜底：拼单/团购天然是先到先得，其余仍走报名审核
-        Integer joinMode = demand.getJoinMode();
-        if (joinMode == null) {
-            joinMode = "拼单".equals(demand.getActivityType())
-                    ? DemandJoinModeEnum.DIRECT.getMode() : DemandJoinModeEnum.AUDIT.getMode();
-        }
-        if (!DemandJoinModeEnum.isValid(joinMode)) {
-            throw exception(PARAM_INVALID);
-        }
-        demand.setJoinMode(joinMode);
+        // 全站统一先到先得：无论前端传什么、老数据是什么类型，发布一律落"直接参与"，
+        // 不存在的"报名审核"分支不再有机会被写进新数据。
+        demand.setJoinMode(DemandJoinModeEnum.DIRECT.getMode());
         // 发布先进入审核中，A1 后台审核通过后才在广场可见
         demand.setStatus(DemandStatusEnum.AUDITING.getStatus());
         demandMapper.insert(demand);
@@ -315,9 +308,6 @@ public class DemandServiceImpl implements DemandService {
                 && (patch.getLocationName().trim().isEmpty() || patch.getLocationName().length() > 120)) {
             throw exception(PARAM_INVALID);
         }
-        if (patch.getJoinMode() != null && !DemandJoinModeEnum.isValid(patch.getJoinMode())) {
-            throw exception(PARAM_INVALID);
-        }
         // 不允许通过编辑改归属/状态/人数统计
         patch.setDemandId(demandId);
         patch.setPublisherId(null);
@@ -325,10 +315,8 @@ public class DemandServiceImpl implements DemandService {
         patch.setJoinedCount(null);
         patch.setRemindFlag(null);
         patch.setRejectReason(null);
-        // 已经有人占位后不能改参与方式：否则"已参与"的人会凭空变成"待审核"
-        if (patch.getJoinMode() != null && nvl(demand.getJoinedCount()) > 1) {
-            patch.setJoinMode(null);
-        }
+        // 参与方式全站统一先到先得：编辑时顺手把老数据校正过来，忽略前端传值
+        patch.setJoinMode(DemandJoinModeEnum.DIRECT.getMode());
         demandMapper.updateById(patch);
         // 驳回后修改：内容一改就自动重新进入待审核，旧驳回原因清空，避免"改了但仍显示被驳回"
         if (before == DemandStatusEnum.REJECTED.getStatus()) {
@@ -461,12 +449,10 @@ public class DemandServiceImpl implements DemandService {
             }
             demandMapper.updateById(up);
             // 取消参与要把名额释放的消息回给发起者，否则他看到的还停在原人数
-            if (DemandJoinModeEnum.isDirect(fresh.getJoinMode())) {
-                int joined = up.getJoinedCount() == null ? nvl(fresh.getJoinedCount()) : up.getJoinedCount();
-                notify(fresh.getPublisherId(), "GROUPBUY_CANCEL",
-                        "有人取消了参与「" + fresh.getTitle() + "」，当前 " + joined + "/"
-                                + nvl(fresh.getNeedCount()) + "，名额已释放");
-            }
+            int joined = up.getJoinedCount() == null ? nvl(fresh.getJoinedCount()) : up.getJoinedCount();
+            notify(fresh.getPublisherId(), "GROUPBUY_CANCEL",
+                    "有人取消了参与「" + fresh.getTitle() + "」，当前 " + joined + "/"
+                            + nvl(fresh.getNeedCount()) + "，名额已释放");
         } finally {
             lock.unlock();
         }
@@ -518,48 +504,23 @@ public class DemandServiceImpl implements DemandService {
                 .sentAt(LocalDateTime.now()).readFlag(0).build());
     }
 
+    /**
+     * 兼容旧入口：全站统一先到先得后，"报名"与"直接参与"是同一件事。
+     * 老客户端/旧链接调到这里也能立刻占上名额，不再产生"待发起者审核"的中间态。
+     */
     @Override
     @Idempotent(timeout = 10)
     @Transactional(rollbackFor = Exception.class)
     public Long signup(Long userId, Long demandId, String message) {
-        MateDemandDO demand = getDemand(demandId);
-        if (demand.getPublisherId().equals(userId)) {
-            throw exception(PARAM_INVALID);
+        joinDemand(userId, demandId);
+        MateSignupDO signup = signupMapper.selectByDemandAndUser(demandId, userId);
+        if (signup == null) {
+            return null;
         }
-        if (demand.getStatus() != DemandStatusEnum.RECRUITING.getStatus()) {
-            throw exception(DEMAND_STATUS_INVALID);
+        if (StrUtil.isNotBlank(message)) {
+            signupMapper.updateById(MateSignupDO.builder()
+                    .signupId(signup.getSignupId()).message(message).build());
         }
-        if (demand.getJoinedCount() >= demand.getNeedCount()) {
-            throw exception(DEMAND_FULL);
-        }
-        SysUserDO user = sysUserMapper.selectById(userId);
-        if (user == null || user.getAuthLevel() < demand.getAuthLimit()) {
-            throw exception(AUTH_LEVEL_INSUFFICIENT);
-        }
-        if (demand.getGenderLimit() != 0 && !demand.getGenderLimit().equals(user.getGender())) {
-            throw exception(PARAM_INVALID);
-        }
-        MateSignupDO existing = signupMapper.selectByDemandAndUser(demandId, userId);
-        if (existing != null) {
-            Integer auditStatus = existing.getAuditStatus();
-            // 被发起者拒绝(2)或自己退出(3)之后还能再报一次：复用原来那行，回到待审核。
-            // 直接抛重复报名会让"退出"变成不可逆操作，页面上却还挂着「报名参加」按钮。
-            if (auditStatus != null && (auditStatus == 2 || auditStatus == 3)) {
-                signupMapper.updateById(MateSignupDO.builder()
-                        .signupId(existing.getSignupId())
-                        .message(message)
-                        .auditStatus(0)
-                        .creditSnapshot(user.getCreditScore())
-                        .build());
-                return existing.getSignupId();
-            }
-            throw exception(SIGNUP_DUPLICATE);
-        }
-        MateSignupDO signup = MateSignupDO.builder()
-                .demandId(demandId).userId(userId).message(message)
-                .auditStatus(0).creditSnapshot(user.getCreditScore())
-                .build();
-        signupMapper.insert(signup);
         return signup.getSignupId();
     }
 
@@ -699,18 +660,16 @@ public class DemandServiceImpl implements DemandService {
         if (userId == null) {
             reason = "请先登录";
         } else if (userId.equals(demand.getPublisherId())) {
-            reason = "这是你自己发起的拼单";
-        } else if (!DemandJoinModeEnum.isDirect(demand.getJoinMode())) {
-            reason = "该需求由发起者逐个审核，请使用报名";
+            reason = "这是你自己发起的";
         } else if (demand.getStatus() == null
                 || demand.getStatus() != DemandStatusEnum.RECRUITING.getStatus()) {
             reason = statusReason(demand.getStatus());
         } else if (demand.getStartTime() != null && !demand.getStartTime().isAfter(LocalDateTime.now())) {
-            reason = "拼单已截止";
+            reason = "已过开始时间";
         } else if (remain <= 0) {
             reason = "名额已满";
         } else if (my != null && my == 1) {
-            reason = "你已参与该拼单";
+            reason = "你已参与";
         } else if (my != null && my == 0) {
             reason = "你的报名还在等待发起者审核";
         } else {
@@ -728,21 +687,21 @@ public class DemandServiceImpl implements DemandService {
 
     private String statusReason(Integer status) {
         if (status == null) {
-            return "拼单状态异常";
+            return "状态异常";
         }
         if (status == DemandStatusEnum.FORMED.getStatus()) {
-            return "拼单已成团";
+            return "已成团";
         }
         if (status == DemandStatusEnum.ONGOING.getStatus()) {
-            return "拼单进行中";
+            return "已开始";
         }
         if (status == DemandStatusEnum.FINISHED.getStatus() || status == DemandStatusEnum.CLOSED.getStatus()) {
-            return "拼单已结束";
+            return "已结束";
         }
         if (status == DemandStatusEnum.REJECTED.getStatus()) {
-            return "拼单未通过审核";
+            return "未通过审核";
         }
-        return "拼单还未开始招募";
+        return "还未开始招募";
     }
 
     @Override
@@ -759,9 +718,6 @@ public class DemandServiceImpl implements DemandService {
             MateDemandDO fresh = demandMapper.selectById(demandId);
             if (fresh == null) {
                 throw exception(DEMAND_NOT_EXISTS);
-            }
-            if (!DemandJoinModeEnum.isDirect(fresh.getJoinMode())) {
-                throw exception(DEMAND_STATUS_INVALID);
             }
             if (fresh.getStatus() == null || fresh.getStatus() != DemandStatusEnum.RECRUITING.getStatus()) {
                 throw exception(DEMAND_STATUS_INVALID);
@@ -838,10 +794,6 @@ public class DemandServiceImpl implements DemandService {
     @Override
     public List<Participant> listParticipants(Long demandId) {
         MateDemandDO demand = getDemand(demandId);
-        if (!DemandJoinModeEnum.isDirect(demand.getJoinMode())) {
-            // 审核制需求的报名名单只给发起者看，避免把"待审核/被拒"的人暴露出去
-            return List.of();
-        }
         List<MateSignupDO> signups = signupMapper.selectListByDemand(demandId);
         List<MateSignupDO> passed = new ArrayList<>();
         for (MateSignupDO signup : signups) {

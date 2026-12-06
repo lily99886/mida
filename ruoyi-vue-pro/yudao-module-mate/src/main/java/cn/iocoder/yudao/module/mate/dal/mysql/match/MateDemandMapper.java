@@ -5,7 +5,6 @@ import cn.iocoder.yudao.framework.common.pojo.PageResult;
 import cn.iocoder.yudao.framework.mybatis.core.mapper.BaseMapperX;
 import cn.iocoder.yudao.framework.mybatis.core.query.LambdaQueryWrapperX;
 import cn.iocoder.yudao.module.mate.dal.dataobject.match.MateDemandDO;
-import cn.iocoder.yudao.module.mate.enums.DemandJoinModeEnum;
 import cn.iocoder.yudao.module.mate.enums.DemandStatusEnum;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -83,14 +82,14 @@ public interface MateDemandMapper extends BaseMapperX<MateDemandDO> {
     }
 
     /**
-     * 可参与拼单：招募中 + 直接参与 + 名额未满 + 未到截止时间 + 不是自己发的 + 我还没在名单里。
+     * 可参与：招募中 + 名额未满 + 未到截止时间 + 不是自己发的 + 我还没在名单里。
      * 名额用 joined_count &lt; need_count 在 SQL 里判，避免应用层先查后改把最后一个名额卖两次。
+     * 不再按 join_mode 过滤：全站统一先到先得，历史数据即使 join_mode=1 也照样可直接参与。
      */
     default List<MateDemandDO> selectJoinable(Long viewerId, Long beforeId, int limit,
                                               String cityCode, String activityType) {
         LambdaQueryWrapperX<MateDemandDO> wrapper = new LambdaQueryWrapperX<>();
         wrapper.eq(MateDemandDO::getStatus, DemandStatusEnum.RECRUITING.getStatus());
-        wrapper.eq(MateDemandDO::getJoinMode, DemandJoinModeEnum.DIRECT.getMode());
         wrapper.apply("joined_count < need_count");
         wrapper.gt(MateDemandDO::getStartTime, LocalDateTime.now());
         wrapper.ne(viewerId != null, MateDemandDO::getPublisherId, viewerId);

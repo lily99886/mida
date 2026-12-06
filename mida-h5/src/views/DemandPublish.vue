@@ -50,7 +50,7 @@
           <van-stepper v-model="form.needCount" :min="2" :max="20" integer />
         </div>
         <div class="publish__row">
-          <div class="publish__label">报名者最低等级</div>
+          <div class="publish__label">参与者最低等级</div>
           <van-stepper v-model="form.authLimit" :min="1" :max="4" integer />
         </div>
         <div class="publish__row publish__row--block">
@@ -71,16 +71,9 @@
         </div>
         <div class="publish__row publish__row--block">
           <div class="publish__label">参与方式</div>
-          <van-radio-group v-model="form.joinMode" direction="horizontal">
-            <van-radio :name="2">直接参与（先到先得）</van-radio>
-            <van-radio :name="1">报名审核</van-radio>
-          </van-radio-group>
+          <p class="publish__join-mode">直接参与 · 先到先得</p>
           <p class="muted publish__hint">
-            {{
-              Number(form.joinMode) === 2
-                ? '参与即占名额，满员自动成团，适合拼单/团购'
-                : '报名后由你逐个通过，适合约球、约饭等要先看人的场景'
-            }}
+            参与即占一个名额，满员自动成团；有人取消会释放名额，无需你逐个审核。
           </p>
         </div>
       </div>
@@ -91,7 +84,7 @@
         {{ isEdit ? '保存修改' : '提交审核' }}
       </van-button>
       <p class="muted publish__tip">
-        {{ isEdit ? '修改后立即生效；已成团的需求不能再改，避免影响已报名的搭子。' : '发布后统一进入人工审核，审核期间仅自己可见；通过后展示在广场。' }}
+        {{ isEdit ? '修改后立即生效；已成团的需求不能再改，避免影响已参与的搭子。' : '发布后统一进入人工审核，审核期间仅自己可见；通过后展示在广场。' }}
       </p>
     </div>
 
@@ -133,13 +126,12 @@ const form = reactive({
   genderLimit: 0,
   authLimit: 1,
   feeMode: 0,
-  // 1=报名审核 2=直接参与拼单；选"拼单"类型时自动切成先到先得
-  joinMode: 1
+  // 全站统一先到先得：不再让用户选参与方式，提交时固定 2
+  joinMode: 2
 })
 
 function onPickType(type) {
   form.activityType = type
-  if (type === '拼单') form.joinMode = 2
 }
 
 function toServerTime(value) {
@@ -191,7 +183,8 @@ async function loadForEdit() {
     form.genderLimit = Number(demand.genderLimit || 0)
     form.authLimit = Number(demand.authLimit || 1)
     form.feeMode = Number(demand.feeMode || 0)
-    form.joinMode = Number(demand.joinMode || (demand.activityType === '拼单' ? 2 : 1))
+    // 参与方式已全站统一，编辑老数据也直接按先到先得展示
+    form.joinMode = 2
   } catch (e) {
     showToast(e.message)
   }
@@ -283,5 +276,12 @@ onMounted(() => {
   margin: 6px 0 0;
   font-size: 12px;
   line-height: 1.5;
+}
+
+.publish__join-mode {
+  margin: 0;
+  font-size: 14px;
+  color: #ff7a45;
+  font-weight: 500;
 }
 </style>
