@@ -6,6 +6,7 @@ import cn.iocoder.yudao.module.mate.dal.dataobject.match.MateMatchDO;
 import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 import java.util.List;
 
@@ -33,4 +34,13 @@ public interface MateMatchMapper extends BaseMapperX<MateMatchDO> {
                 .lt(beforeId != null, MateMatchDO::getMatchId, beforeId)
                 .orderByDesc(MateMatchDO::getMatchId), limit);
     }
+
+    /**
+     * 我的全部搭子 ID（不含自己）。
+     * 附近的人 / 滑卡候选要剔除已经是搭子的人，否则"加完好友刷新还在推荐里"，
+     * 用户会以为没加上。一条 SQL 取完，避免对每个候选都查一次 match 表。
+     */
+    @Select("SELECT user_high_id FROM mate_match WHERE user_low_id = #{userId} "
+            + "UNION SELECT user_low_id FROM mate_match WHERE user_high_id = #{userId}")
+    List<Long> selectPeerIds(@Param("userId") Long userId);
 }

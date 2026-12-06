@@ -436,6 +436,10 @@ async function like(targetId, nickname = '') {
   try {
     const data = await swipe({ targetId: String(targetId), action: 1 })
     if (data?.matched) {
+      // 已成为搭子：立刻从"附近的人"移除，和刷新后后端不再返回保持一致
+      nearbyListRef.value?.removeItem?.((item) => String(item.userId) === String(targetId))
+      nearbyCount.value = Math.max(0, Number(nearbyCount.value || 0) - 1)
+      friendCount.value = Number(friendCount.value || 0) + 1
       try {
         await showDialog({
           title: '你们成为搭子了',

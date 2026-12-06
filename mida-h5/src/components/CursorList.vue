@@ -49,9 +49,10 @@ const props = defineProps({
   filteredEmptyText: { type: String, default: '没有匹配结果' }
 })
 
-const { list, loading, error, hasMore, empty, load, refresh, patchItem } = useCursorList(props.fetcher, {
-  size: props.size
-})
+const { list, loading, error, hasMore, empty, load, refresh, patchItem, removeItem } = useCursorList(
+  props.fetcher,
+  { size: props.size }
+)
 
 const visibleList = computed(() =>
   props.filter ? list.value.filter((item) => props.filter(item)) : list.value
@@ -83,7 +84,7 @@ onMounted(() => {
   if (!list.value.length && hasMore.value && !loading.value) load(false)
 })
 
-defineExpose({ refresh, patchItem })
+defineExpose({ refresh, patchItem, removeItem })
 </script>
 
 <style scoped>

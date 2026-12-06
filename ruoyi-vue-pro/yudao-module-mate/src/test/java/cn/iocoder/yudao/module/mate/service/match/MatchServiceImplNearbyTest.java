@@ -1,5 +1,6 @@
 package cn.iocoder.yudao.module.mate.service.match;
 
+import cn.iocoder.yudao.module.mate.dal.dataobject.auth.SysUserDO;
 import cn.iocoder.yudao.module.mate.dal.mysql.auth.SysUserMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.match.MateLikeMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.match.MateMatchMapper;
@@ -11,12 +12,22 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.geo.Circle;
+import org.springframework.data.geo.Distance;
+import org.springframework.data.geo.GeoResult;
+import org.springframework.data.geo.GeoResults;
+import org.springframework.data.geo.Metrics;
+import org.springframework.data.geo.Point;
+import org.springframework.data.redis.connection.RedisGeoCommands.GeoLocation;
 import org.springframework.data.redis.connection.RedisGeoCommands.GeoRadiusCommandArgs;
 import org.springframework.data.redis.core.GeoOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -75,5 +86,36 @@ class MatchServiceImplNearbyTest {
     @Test
     void radiusIsCappedAt50km() {
         assertEquals(50.0, capturedRadiusKm(10000.0));
+    }
+
+    /**
+     * 加完好友（match 已存在）刷新页面，这个人不能再出现在"附近的人"里；
+     * 否则用户会以为没加上，反复点"加搭子"。
+     */
+    @Test
+    void alreadyMatchedPeersAreExcluded() {
+        Long matchedId = 2002L;
+        Long normalId = 2003L;
+        when(stringRedisTemplate.opsForGeo()).thenReturn(geoOperations);
+        GeoResults<GeoLocation<String>> results = new GeoResults<>(List.of(
+                new GeoResult<>(new GeoLocation<>(matchedId.toString(), new Point(102.001, 28.001)),
+                        new Distance(1.0, Metrics.KILOMETERS)),
+                new GeoResult<>(new GeoLocation<>(normalId.toString(), new Point(102.002, 28.002)),
+                        new Distance(2.0, Metrics.KILOMETERS))));
+        when(geoOperations.radius(anyString(), any(Circle.class), any(GeoRadiusCommandArgs.class)))
+                .thenReturn(results);
+        when(matchMapper.selectPeerIds(USER_ID)).thenReturn(List.of(matchedId));
+        when(sysUserMapper.selectById(anyLong())).thenAnswer(invocation -> {
+            SysUserDO user = new SysUserDO();
+            user.setUserId(invocation.getArgument(0));
+            user.setNickname("用户" + invocation.getArgument(0));
+            return user;
+        });
+
+        List<MatchService.NearbyUser> list = matchService.nearby(USER_ID, "513401", 102.0, 28.0, 3.0);
+
+        assertEquals(1, list.size());
+        assertTrue(list.stream().noneMatch(n -> matchedId.equals(n.userId())));
+        assertEquals(normalId, list.get(0).userId());
     }
 }

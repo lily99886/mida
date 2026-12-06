@@ -63,17 +63,29 @@ function openHomepage() {
 
 const initial = computed(() => (card.value?.nickname || '觅').slice(0, 1))
 
+/**
+ * 加序号守卫：快速连点"看名片"会并发两个请求，
+ * 先发的成功、后发的失败时会出现"有卡片又有报错"的错乱弹窗。
+ */
+let loadSeq = 0
+
 async function load() {
+  const seq = ++loadSeq
   card.value = null
   error.value = ''
   if (!props.userId) return
   loading.value = true
   try {
-    card.value = await getUserCard(props.userId)
+    const data = await getUserCard(props.userId)
+    if (seq !== loadSeq) return
+    card.value = data
   } catch (e) {
-    error.value = e.code === 1004 ? '查看名片需要 L2 实名认证' : e.message
+    if (seq !== loadSeq) return
+    // 1003 才是等级不足；1004 是"资源不存在/无权查看"，不要都翻译成认证问题
+    error.value =
+      e.code === 1003 ? '查看名片需要完成 L2 实名认证' : e.message || '名片加载失败，请稍后重试'
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 

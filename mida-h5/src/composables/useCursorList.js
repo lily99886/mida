@@ -45,5 +45,10 @@ export function useCursorList(fetcher, { size = 10 } = {}) {
     }
   }
 
-  return { list, loading, error, hasMore, empty, load, refresh, patchItem }
+  /** 就地移除一条（如刚成为搭子的人不该继续留在推荐位），不重新请求、不打乱排序 */
+  function removeItem(predicate) {
+    list.value = list.value.filter((item) => !predicate(item))
+  }
+
+  return { list, loading, error, hasMore, empty, load, refresh, patchItem, removeItem }
 }

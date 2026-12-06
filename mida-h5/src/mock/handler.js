@@ -520,9 +520,10 @@ export function handleMock(config) {
 
   const userCardMatch = url.match(/^\/users\/([^/]+)\/card$/)
   if (method === 'GET' && userCardMatch) {
-    const peer = state.peers.find((item) => String(item.userId) === String(userCardMatch[1]))
+    const peer = (state.peers || []).find((item) => String(item.userId) === String(userCardMatch[1]))
     if (!peer) return fail(1004, '用户不存在')
     return ok({
+      userId: peer.userId,
       nickname: peer.nickname,
       authLevel: peer.authLevel,
       schoolName: schoolNameOf(peer),
@@ -823,7 +824,13 @@ export function handleMock(config) {
 
   if (method === 'GET' && url === '/nearby/users') {
     const gender = Number(params.gender || 0)
-    const peers = state.peers.filter((peer) => (gender ? Number(peer.gender) === gender : true))
+    // 已经是搭子的人不再出现在推荐位（与后端 MatchServiceImpl.nearby 一致），
+    // 否则加完好友刷新还在，用户会以为没加上。
+    const matchedIds = new Set((Array.isArray(state.matches) ? state.matches : []).map((item) => String(item.userId)))
+    const peers = state.peers.filter(
+      (peer) =>
+        !matchedIds.has(String(peer.userId)) && (gender ? Number(peer.gender) === gender : true)
+    )
     const list = peers.map((peer, index) => ({
       ...peer,
       distance: `${((index + 1) * 1.1).toFixed(1)}km`

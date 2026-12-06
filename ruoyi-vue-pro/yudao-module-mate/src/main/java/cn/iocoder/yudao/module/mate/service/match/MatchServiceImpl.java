@@ -29,8 +29,10 @@ import org.springframework.validation.annotation.Validated;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
@@ -94,9 +96,12 @@ public class MatchServiceImpl implements MatchService {
         if (results == null) {
             return list;
         }
+        // 已经是搭子的人不再出现在"附近的人"里：加完好友刷新就消失，符合用户预期；
+        // 删好友后 match 行被物理删除，会重新回到推荐位。
+        Set<Long> matchedPeers = new HashSet<>(matchMapper.selectPeerIds(userId));
         for (var content : results.getContent()) {
             Long uid = Long.valueOf(content.getContent().getName());
-            if (uid.equals(userId)) {
+            if (uid.equals(userId) || matchedPeers.contains(uid)) {
                 continue;
             }
             SysUserDO u = sysUserMapper.selectById(uid);

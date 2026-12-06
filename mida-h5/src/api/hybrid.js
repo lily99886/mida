@@ -62,6 +62,25 @@ function normalizeTransfer(item) {
   }
 }
 
+/**
+ * 名片弹窗只展示脱敏摘要：后端给的是 schoolId + 距离字符串，
+ * 页面用的是 schoolName / distance，这里补齐，避免弹窗显示"未公开"。
+ */
+function normalizeUserCard(item) {
+  if (!item || typeof item !== 'object') return item
+  const distance =
+    item.distance ??
+    (item.distanceKm === undefined || item.distanceKm === null
+      ? ''
+      : `${Number(item.distanceKm).toFixed(1)}km`)
+  return {
+    ...item,
+    userId: item.userId === undefined ? item.userId : String(item.userId),
+    schoolName: item.schoolName || (item.schoolId ? `学校 ${item.schoolId}` : ''),
+    distance
+  }
+}
+
 function normalizeSession(item) {
   if (!item || typeof item !== 'object') return item
   const type = Number(item.type)
@@ -240,6 +259,12 @@ export function adaptHybridRequest(config) {
     }
     if (/^\/users\/[^/]+\/homepage$/.test(path) && method === 'GET') {
       return useV1(config, path, path, 'plain')
+    }
+    // 名片：GET /api/v1/users/{id}/card。这条以前没有映射，请求会落到前端 Mock，
+    // 而 Mock 的 peers 里没有真实用户 → 一律 1004「无权访问该资源」，
+    // 弹窗就误报成"查看名片需要 L2 实名认证"（本人明明已是 L3）。
+    if (/^\/users\/[^/]+\/card$/.test(path) && method === 'GET') {
+      return useV1(config, path, path, 'user-card')
     }
     if (/^\/cards\/[^/]+\/[^/]+$/.test(path) && method === 'GET') {
       return useV1(config, path, path, 'card')
@@ -422,6 +447,8 @@ function adaptV1Response(response) {
   } else if (type === 'nearby-list' && data) {
     const list = (Array.isArray(data.list) ? data.list : []).map(normalizeNearby)
     body.data = { ...data, list, total: list.length }
+  } else if (type === 'user-card' && data) {
+    body.data = normalizeUserCard(data)
   } else if (type === 'wallet' && data) {
     body.data = {
       ...data,

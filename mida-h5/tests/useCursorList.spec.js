@@ -62,4 +62,16 @@ describe('useCursorList', () => {
     expect(cursorList.empty.value).toBe(true)
     expect(cursorList.hasMore.value).toBe(false)
   })
+
+  it('removes one row in place without refetching (刚成为搭子的人不该留在推荐位)', async () => {
+    const fetcher = makeFetcher([
+      { list: [{ userId: '1' }, { userId: '2' }, { userId: '3' }], nextCursor: '', hasMore: false }
+    ])
+    const cursorList = useCursorList(fetcher)
+    await cursorList.load(true)
+
+    cursorList.removeItem((item) => item.userId === '2')
+
+    expect(cursorList.list.value.map((item) => item.userId)).toEqual(['1', '3'])
+  })
 })

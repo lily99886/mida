@@ -96,6 +96,32 @@ describe('混合模式后端路径映射', () => {
     }
   })
 
+  it('名片走 /api/v1/users/{id}/card，漏映射会落到 mock 报 1004「无权访问该资源」', () => {
+    const cfg = config('/users/2129460000000000102/card', 'get')
+    expect(adaptHybridRequest(cfg)).toBe(true)
+    expect(cfg.baseURL).toBe('/api/v1')
+    expect(cfg.url).toBe('/users/2129460000000000102/card')
+    expect(cfg.__hybridV1Type).toBe('user-card')
+
+    const resp = adaptHybridResponse({
+      data: {
+        code: 0,
+        data: {
+          userId: '2129460000000000102',
+          nickname: '林晚',
+          authLevel: 3,
+          schoolId: 2,
+          distanceKm: 0.5683,
+          distance: '568m'
+        }
+      },
+      config: cfg
+    })
+    expect(resp.data.data.userId).toBe('2129460000000000102')
+    expect(resp.data.data.schoolName).toBe('学校 2')
+    expect(resp.data.data.distance).toBe('568m')
+  })
+
   it('需求列表/详情/附近响应仍被归一化成页面要的结构', () => {
     const wrap = (type, data) => ({
       data: { code: 0, data },
