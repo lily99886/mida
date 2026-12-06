@@ -36,6 +36,42 @@ tags:
   - name: "M7 二手"
 
 paths:
+  "/admin-api/mate/auth-record/page":
+    get:
+      tags: ["M1 用户认证(后台)"]
+      summary: "认证审核队列"
+      operationId: "AdminAuthRecordController_GET_admin-api_mate_auth-record_page"
+      x-module: "M1"
+      x-auth: "bearer"
+      x-idempotent: false
+      responses:
+        '200':
+          description: "认证审核队列"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/admin-api/mate/auth-record/review":
+    put:
+      tags: ["M1 用户认证(后台)"]
+      summary: "审核认证记录(通过/驳回)"
+      operationId: "AdminAuthRecordController_PUT_admin-api_mate_auth-record_review"
+      x-module: "M1"
+      x-auth: "bearer"
+      x-idempotent: false
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: "审核认证记录(通过/驳回)"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
   "/admin-api/mate/demand/page":
     get:
       tags: ["AdminDemandController"]
@@ -68,6 +104,171 @@ paths:
       responses:
         '200':
           description: "审核需求(通过/驳回)"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/admin-api/mate/risk/audit/check":
+    post:
+      tags: ["M6 风控(后台)"]
+      summary: "敏感词命中测试"
+      operationId: "AdminRiskController_POST_admin-api_mate_risk_audit_check"
+      x-module: "M6"
+      x-auth: "bearer"
+      x-idempotent: false
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: "敏感词命中测试"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/admin-api/mate/risk/audit/dict-version":
+    get:
+      tags: ["M6 风控(后台)"]
+      summary: "敏感词库版本"
+      operationId: "AdminRiskController_GET_admin-api_mate_risk_audit_dict-version"
+      x-module: "M6"
+      x-auth: "bearer"
+      x-idempotent: false
+      responses:
+        '200':
+          description: "敏感词库版本"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/admin-api/mate/risk/audit/reload":
+    post:
+      tags: ["M6 风控(后台)"]
+      summary: "热加载新增敏感词"
+      operationId: "AdminRiskController_POST_admin-api_mate_risk_audit_reload"
+      x-module: "M6"
+      x-auth: "bearer"
+      x-idempotent: false
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: "热加载新增敏感词"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/admin-api/mate/risk/blacklist/add":
+    post:
+      tags: ["M6 风控(后台)"]
+      summary: "加入黑名单"
+      operationId: "AdminRiskController_POST_admin-api_mate_risk_blacklist_add"
+      x-module: "M6"
+      x-auth: "bearer"
+      x-idempotent: false
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: "加入黑名单"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/admin-api/mate/risk/blacklist/remove":
+    delete:
+      tags: ["M6 风控(后台)"]
+      summary: "移出黑名单"
+      operationId: "AdminRiskController_DELETE_admin-api_mate_risk_blacklist_remove"
+      x-module: "M6"
+      x-auth: "bearer"
+      x-idempotent: false
+      responses:
+        '200':
+          description: "移出黑名单"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/admin-api/mate/risk/event/list":
+    get:
+      tags: ["M6 风控(后台)"]
+      summary: "风险事件审计"
+      operationId: "AdminRiskController_GET_admin-api_mate_risk_event_list"
+      x-module: "M6"
+      x-auth: "bearer"
+      x-idempotent: false
+      responses:
+        '200':
+          description: "风险事件审计"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/admin-api/mate/risk/report/page":
+    get:
+      tags: ["M6 风控(后台)"]
+      summary: "举报工单队列"
+      operationId: "AdminRiskController_GET_admin-api_mate_risk_report_page"
+      x-module: "M6"
+      x-auth: "bearer"
+      x-idempotent: false
+      responses:
+        '200':
+          description: "举报工单队列"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/admin-api/mate/risk/report/review":
+    put:
+      tags: ["M6 风控(后台)"]
+      summary: "处置举报"
+      operationId: "AdminRiskController_PUT_admin-api_mate_risk_report_review"
+      x-module: "M6"
+      x-auth: "bearer"
+      x-idempotent: false
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: "处置举报"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/admin-api/mate/risk/score":
+    post:
+      tags: ["M6 风控(后台)"]
+      summary: "风险评分(供转账准入/测试)"
+      operationId: "AdminRiskController_POST_admin-api_mate_risk_score"
+      x-module: "M6"
+      x-auth: "bearer"
+      x-idempotent: false
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: "风险评分(供转账准入/测试)"
           content:
             application/json:
               schema:
@@ -129,42 +330,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiResponse'
-  "/api/v1/admin/auth-records/page":
-    get:
-      tags: ["M1 用户认证(后台)"]
-      summary: "认证审核队列(游标)"
-      operationId: "AdminAuthRecordController_GET_api_v1_admin_auth-records_page"
-      x-module: "M1"
-      x-auth: "bearer"
-      x-idempotent: false
-      responses:
-        '200':
-          description: "认证审核队列(游标)"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiResponse'
-  "/api/v1/admin/auth-records/review":
-    put:
-      tags: ["M1 用户认证(后台)"]
-      summary: "审核认证记录(通过/驳回)"
-      operationId: "AdminAuthRecordController_PUT_api_v1_admin_auth-records_review"
-      x-module: "M1"
-      x-auth: "bearer"
-      x-idempotent: false
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-      responses:
-        '200':
-          description: "审核认证记录(通过/驳回)"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiResponse'
   "/api/v1/admin/recon-diffs":
     get:
       tags: ["M4 交易(内部)"]
@@ -218,171 +383,6 @@ paths:
       responses:
         '200':
           description: "处置对账差错"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiResponse'
-  "/api/v1/admin/risk/audit/check":
-    post:
-      tags: ["M6 风控(后台)"]
-      summary: "敏感词命中测试"
-      operationId: "AdminRiskController_POST_api_v1_admin_risk_audit_check"
-      x-module: "M6"
-      x-auth: "bearer"
-      x-idempotent: false
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-      responses:
-        '200':
-          description: "敏感词命中测试"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiResponse'
-  "/api/v1/admin/risk/audit/dict-version":
-    get:
-      tags: ["M6 风控(后台)"]
-      summary: "敏感词库版本"
-      operationId: "AdminRiskController_GET_api_v1_admin_risk_audit_dict-version"
-      x-module: "M6"
-      x-auth: "bearer"
-      x-idempotent: false
-      responses:
-        '200':
-          description: "敏感词库版本"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiResponse'
-  "/api/v1/admin/risk/audit/reload":
-    post:
-      tags: ["M6 风控(后台)"]
-      summary: "热加载新增敏感词"
-      operationId: "AdminRiskController_POST_api_v1_admin_risk_audit_reload"
-      x-module: "M6"
-      x-auth: "bearer"
-      x-idempotent: false
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-      responses:
-        '200':
-          description: "热加载新增敏感词"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiResponse'
-  "/api/v1/admin/risk/blacklist/add":
-    post:
-      tags: ["M6 风控(后台)"]
-      summary: "加入黑名单"
-      operationId: "AdminRiskController_POST_api_v1_admin_risk_blacklist_add"
-      x-module: "M6"
-      x-auth: "bearer"
-      x-idempotent: false
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-      responses:
-        '200':
-          description: "加入黑名单"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiResponse'
-  "/api/v1/admin/risk/blacklist/remove":
-    delete:
-      tags: ["M6 风控(后台)"]
-      summary: "移出黑名单"
-      operationId: "AdminRiskController_DELETE_api_v1_admin_risk_blacklist_remove"
-      x-module: "M6"
-      x-auth: "bearer"
-      x-idempotent: false
-      responses:
-        '200':
-          description: "移出黑名单"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiResponse'
-  "/api/v1/admin/risk/event/list":
-    get:
-      tags: ["M6 风控(后台)"]
-      summary: "风险事件审计"
-      operationId: "AdminRiskController_GET_api_v1_admin_risk_event_list"
-      x-module: "M6"
-      x-auth: "bearer"
-      x-idempotent: false
-      responses:
-        '200':
-          description: "风险事件审计"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiResponse'
-  "/api/v1/admin/risk/report/page":
-    get:
-      tags: ["M6 风控(后台)"]
-      summary: "举报工单队列(游标)"
-      operationId: "AdminRiskController_GET_api_v1_admin_risk_report_page"
-      x-module: "M6"
-      x-auth: "bearer"
-      x-idempotent: false
-      responses:
-        '200':
-          description: "举报工单队列(游标)"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiResponse'
-  "/api/v1/admin/risk/report/review":
-    put:
-      tags: ["M6 风控(后台)"]
-      summary: "处置举报"
-      operationId: "AdminRiskController_PUT_api_v1_admin_risk_report_review"
-      x-module: "M6"
-      x-auth: "bearer"
-      x-idempotent: false
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-      responses:
-        '200':
-          description: "处置举报"
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiResponse'
-  "/api/v1/admin/risk/score":
-    post:
-      tags: ["M6 风控(后台)"]
-      summary: "风险评分(供转账准入/测试)"
-      operationId: "AdminRiskController_POST_api_v1_admin_risk_score"
-      x-module: "M6"
-      x-auth: "bearer"
-      x-idempotent: false
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              type: object
-      responses:
-        '200':
-          description: "风险评分(供转账准入/测试)"
           content:
             application/json:
               schema:
@@ -1527,6 +1527,27 @@ paths:
       responses:
         '200':
           description: "滑动喜欢/跳过"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/api/v1/matches/{peerId}":
+    delete:
+      tags: ["M2 搭子匹配"]
+      summary: "解除搭子（删除好友，双向解除并归档单聊会话）"
+      operationId: "AppMatchController_DELETE_api_v1_matches_peerId"
+      x-module: "M2"
+      x-auth: "level2"
+      x-idempotent: false
+      parameters:
+        - name: peerId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: "解除搭子（删除好友，双向解除并归档单聊会话）"
           content:
             application/json:
               schema:

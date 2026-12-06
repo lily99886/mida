@@ -30,6 +30,7 @@ import java.util.Objects;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.mate.enums.ErrorCodeConstants.CONTENT_AUDIT_HIT;
+import static cn.iocoder.yudao.module.mate.enums.ErrorCodeConstants.IM_SESSION_NOT_EXISTS;
 import static cn.iocoder.yudao.module.mate.enums.ErrorCodeConstants.PARAM_INVALID;
 import static cn.iocoder.yudao.module.mate.enums.ErrorCodeConstants.RESOURCE_OWNER_MISMATCH;
 import static cn.iocoder.yudao.module.mate.enums.ErrorCodeConstants.RESOURCE_STATUS_INVALID;
@@ -82,7 +83,9 @@ public class ImMessageServiceImpl implements ImMessageService {
             throw exception(RESOURCE_OWNER_MISMATCH);
         }
         if (!Objects.equals(session.getStatus(), 0)) {
-            throw exception(RESOURCE_STATUS_INVALID);
+            // 单聊被删除搭子后归档、群聊被解散都是这个状态：
+            // 直接说"会话不存在或已解散"，比笼统的 2002 更能告诉用户"要重新加好友/换会话"
+            throw exception(IM_SESSION_NOT_EXISTS);
         }
         ImSessionMemberDO membership = memberMapper.selectBySessionAndUser(cmd.sessionId(), userId);
         if (membership == null) {

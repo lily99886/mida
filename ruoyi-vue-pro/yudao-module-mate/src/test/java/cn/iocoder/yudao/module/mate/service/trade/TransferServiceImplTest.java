@@ -61,6 +61,8 @@ class TransferServiceImplTest {
     private AuthService authService;
     @Mock
     private SensitiveWordService sensitiveWordService;
+    @Mock
+    private TransferMessageNotifier transferMessageNotifier;
 
     @InjectMocks
     private TransferServiceImpl transferService;

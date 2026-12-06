@@ -15,8 +15,8 @@ export function addFriend(targetId) {
 }
 
 /**
- * 删除搭子。后端契约暂未提供删除关系接口，这里按 REST 习惯先行实现，
- * 真实环境返回 404/405 时页面会提示失败，不会静默假装成功。
+ * 删除搭子：后端已提供 DELETE /matches/{targetId}（双向解除关系并归档单聊会话）。
+ * 删除后双方都不再是搭子，会话从消息列表消失；对方再发消息会被拒。
  */
 export function deleteFriend(targetId) {
   return del(`/matches/${targetId}`)

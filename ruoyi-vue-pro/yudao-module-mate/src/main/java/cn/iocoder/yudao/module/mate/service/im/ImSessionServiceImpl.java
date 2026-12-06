@@ -286,8 +286,30 @@ public class ImSessionServiceImpl implements ImSessionService {
         sessionMapper.updateById(update);
     }
 
-    /** 会话必须存在、未解散、且类型是群聊 */
-    private ImSessionDO requireGroupSession(Long sessionId, Object ignored) {
+    @Override
+    public void archiveSinglesBetween(Long userId, Long peerId) {
+        if (userId == null || peerId == null) {
+            return;
+        }
+        for (ImSessionMemberDO membership : memberMapper.selectListByUser(userId)) {
+            ImSessionDO session = sessionMapper.selectById(membership.getSessionId());
+            if (session == null || !Objects.equals(session.getStatus(), 0)) {
+                continue;
+            }
+            if (!Objects.equals(session.getType(), ImSessionTypeEnum.SINGLE.getType())) {
+                continue;
+            }
+            if (!memberMapper.existsMember(session.getSessionId(), peerId)) {
+                continue;
+            }
+            ImSessionDO update = new ImSessionDO();
+            update.setSessionId(session.getSessionId());
+            update.setStatus(2);
+            sessionMapper.updateById(update);
+        }
+    }
+
+    /** 会话必须存在、未解散、且类型是群聊 */    private ImSessionDO requireGroupSession(Long sessionId, Object ignored) {
         ImSessionDO session = sessionId == null ? null : sessionMapper.selectById(sessionId);
         if (session == null || Objects.equals(session.getStatus(), 2)) {
             throw exception(IM_SESSION_NOT_EXISTS);

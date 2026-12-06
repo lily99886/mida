@@ -115,4 +115,12 @@ public class AppMatchController {
                 reqVO.targetId(), reqVO.action());
         return success(new SwipeRespVO(match != null, match == null ? null : match.getMatchId()));
     }
+
+    @DeleteMapping("/{peerId}")
+    @Operation(summary = "解除搭子（删除好友，双向解除并归档单聊会话）")
+    @RequireAuthLevel(2)
+    public CommonResult<Boolean> removeMatch(@PathVariable("peerId") Long peerId) {
+        matchService.removeMatch(SecurityFrameworkUtils.getLoginUserId(), peerId);
+        return success(true);
+    }
 }

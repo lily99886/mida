@@ -56,6 +56,19 @@ public interface MatchService {
      */
     void ensureFollowMatch(Long userId, Long targetId);
 
+    /**
+     * 解除搭子（删除好友）。对齐微信语义：关系一旦解除，双方都不再是搭子。
+     * 1) 解除双向关注 —— 会话列表的 stranger 判定与好友列表都靠它；
+     * 2) 清掉双向喜欢 —— 否则对方残留的"喜欢"会让下一次单向喜欢立刻重新匹配；
+     * 3) 物理删除匹配行 —— uk_low_high 是唯一键，逻辑删除会让"重新加好友"永远撞键；
+     * 4) 归档单聊会话 —— 双方列表不再显示，再发消息会被拦为"会话不存在"。
+     * 关系本就不存在时幂等返回，不报错（重复点删除无感）。
+     *
+     * @param userId 操作者
+     * @param peerId 对方用户 ID
+     */
+    void removeMatch(Long userId, Long peerId);
+
     /** 匹配来源：1 滑动 2 成团 3 附近 4 关注 */
     int MATCH_SOURCE_FOLLOW = 4;
 }

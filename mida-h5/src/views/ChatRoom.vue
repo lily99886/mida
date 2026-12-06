@@ -692,8 +692,9 @@ async function onMenuAction(kind) {
     try {
       await showConfirmDialog({
         title: '删除搭子',
-        message: '删除后双方不再是搭子，聊天记录也会一起清空。',
-        confirmButtonText: '删除'
+        message: '删除后你们将不再是搭子，当前聊天会从双方消息列表移除；\n对方再给你发消息会被拒绝，需要重新互相喜欢才能加回。',
+        confirmButtonText: '删除',
+        confirmButtonColor: '#ef4444'
       })
     } catch (e) {
       return

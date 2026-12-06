@@ -51,6 +51,9 @@
               <van-button size="mini" round plain type="primary" @click.stop="onTransfer(item)">
                 转账
               </van-button>
+              <van-button size="mini" round plain @click.stop="onDelete(item)">
+                删除
+              </van-button>
             </div>
           </div>
         </template>
@@ -82,11 +85,12 @@
 <script setup>
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { showConfirmDialog, showToast, showSuccessToast } from 'vant'
 import CursorList from '@/components/CursorList.vue'
 import TabBar from '@/components/TabBar.vue'
 import UserAvatar from '@/components/UserAvatar.vue'
 import UserCardPopup from '@/components/UserCardPopup.vue'
-import { listFriends } from '@/api/friend'
+import { deleteFriend, listFriends } from '@/api/friend'
 import { normalizeMatch, filterFriends, matchedAtText } from '@/utils/friendList'
 import { loadFriendRequests } from '@/utils/friendRequests'
 import { ensureLocalThread, isRealSessionId } from '@/utils/localChat'
@@ -139,6 +143,30 @@ function onTransfer(item) {
     path: '/transfer',
     query: { payeeId: String(item.userId), payeeName: item.nickname, scene: 1 }
   })
+}
+
+/**
+ * 删除搭子：与聊天页的"删除搭子"同一语义（微信里从通讯录删和从聊天删是一回事）。
+ * 删除后双方不再是搭子、会话从消息列表移除，所以这里删完直接重拉列表。
+ */
+async function onDelete(item) {
+  try {
+    await showConfirmDialog({
+      title: `删除 ${item.nickname}？`,
+      message: '删除后你们将不再是搭子，对方的聊天也会从消息列表中移除；\n对方再给你发消息会被拒绝，需要重新互相喜欢才能加回。',
+      confirmButtonText: '删除',
+      confirmButtonColor: '#ef4444'
+    })
+  } catch (e) {
+    return
+  }
+  try {
+    await deleteFriend(item.userId)
+    showSuccessToast('已删除搭子')
+    listRef.value?.refresh?.()
+  } catch (e) {
+    showToast(e.message || '删除失败，请稍后再试')
+  }
 }
 </script>
 

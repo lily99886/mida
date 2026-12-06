@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Objects;
 
 /**
  * M3 会话开通监听器。
@@ -42,6 +43,14 @@ public class ImSessionEventListener {
                 return;
             }
             Long sessionId = sessionService.createSingleSession(event.userLowId(), event.userHighId(), matchId);
+            // 回填 match.session_id：好友列表靠它判断"能不能直接进真实会话"，
+            // 不回填会让前端以为没有会话，退化成本地假会话
+            if (sessionId != null && !Objects.equals(match.getSessionId(), sessionId)) {
+                MateMatchDO update = new MateMatchDO();
+                update.setMatchId(matchId);
+                update.setSessionId(sessionId);
+                mateMatchMapper.updateById(update);
+            }
             log.info("[onMatchCreated][matchId({}) sessionId({}) 单聊就绪]", matchId, sessionId);
         } catch (RuntimeException ex) {
             log.error("[onMatchCreated][low({}) high({}) 建会话失败]",

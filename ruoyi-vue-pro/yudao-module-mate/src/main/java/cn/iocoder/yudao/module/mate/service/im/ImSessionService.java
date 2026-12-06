@@ -46,6 +46,16 @@ public interface ImSessionService {
     /** 解散群：仅群主，解散后会话对所有人不可见 */
     void dissolveGroup(Long operatorId, Long sessionId);
 
+    /**
+     * 解除搭子后归档双方之间的全部单聊会话：status=2 后双方会话列表都不再显示，
+     * 且发消息会被「会话不存在」拦下（等价微信"对方还不是你的好友，需重新添加"）。
+     *
+     * <p>按"两人之间的单聊"而不是"这个 match 绑定的会话"来归档：
+     * 先转账后成为搭子、或从群聊发起过私聊时，同一个人的单聊会话可能有好几个
+     * （match_id 为空或指向别的 match），只归档一个会留下"删了好友但聊天还在"的残局。</p>
+     */
+    void archiveSinglesBetween(Long userId, Long peerId);
+
     /** 非会话成员抛 1004 */
     void assertMember(Long userId, Long sessionId);
 

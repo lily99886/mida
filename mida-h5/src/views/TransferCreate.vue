@@ -116,7 +116,12 @@
             >
               延迟期内撤销
             </van-button>
-            <van-button block round @click="router.replace('/transfers')">查看转账记录</van-button>
+            <van-button v-if="chatSessionId" block round type="primary" @click="backToChat">
+              返回聊天
+            </van-button>
+            <van-button block round :plain="Boolean(chatSessionId)" @click="router.replace('/transfers')">
+              查看转账记录
+            </van-button>
             <van-button block round plain @click="resetForm">再转一笔</van-button>
           </div>
         </div>
@@ -213,6 +218,17 @@ const friendSheet = ref(false)
 const friendKeyword = ref('')
 const friends = ref([])
 const friendsLoading = ref(false)
+
+/**
+ * 从聊天页进来才有会话 ID。转账成功后后端会在这个会话里落一条转账卡片，
+ * 所以结果页要能一键回到对话，看到自己刚发出的转账气泡（与微信一致）。
+ */
+const chatSessionId = computed(() => (route.query.sessionId ? String(route.query.sessionId) : ''))
+
+function backToChat() {
+  if (!chatSessionId.value) return
+  router.replace(`/chat/${chatSessionId.value}`)
+}
 const friendsLoaded = ref(false)
 const quickAmounts = [10, 20, 50, 100, 200]
 const payDialogShow = ref(false)

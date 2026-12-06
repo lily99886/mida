@@ -17,6 +17,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.validation.annotation.Validated;
 
 import java.math.BigDecimal;
@@ -64,6 +66,8 @@ public class TransferServiceImpl implements TransferService {
     private AuthService authService;
     @Resource
     private SensitiveWordService sensitiveWordService;
+    @Resource
+    private TransferMessageNotifier transferMessageNotifier;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -75,7 +79,9 @@ public class TransferServiceImpl implements TransferService {
         String transferNo = buildTransferNo(payerId, idempotencyKey);
         WalletTransferDO existing = transferMapper.selectByNo(transferNo);
         if (existing != null) {
-            return toResult(existing);
+            // 幂等命中也要补一次消息：历史转账（本次改动之前）没有卡片消息，
+            // clientMsgId 与单号绑定，已发过的不会重复落库
+            return toResultNotifying(existing, payerId, cmd.payeeId(), cmd.sessionId());
         }
         // ② 限额
         assertQuota(payerId, cmd.amount());
@@ -120,7 +126,7 @@ public class TransferServiceImpl implements TransferService {
 
         if (delayed) {
             // ④ 中风险/新关系：钱已从付款方扣出，挂在待到账，等定时任务或收款确认入账
-            return toResult(transfer);
+            return toResultNotifying(transfer, payerId, cmd.payeeId(), cmd.sessionId());
         }
         // ⑤ 即时到账
         transferMapper.markSettledFromWaiting(transfer.getTransferId());
@@ -128,7 +134,7 @@ public class TransferServiceImpl implements TransferService {
         insertFlow(transfer.getTransferId(), cmd.payeeId(), 2, amount, payeeBalanceAfter);
         transfer.setStatus(TransferStatusEnum.SETTLED.getStatus());
         transfer.setFinishedAt(LocalDateTime.now());
-        return toResult(transfer);
+        return toResultNotifying(transfer, payerId, cmd.payeeId(), cmd.sessionId());
     }
 
     @Override
@@ -325,6 +331,27 @@ public class TransferServiceImpl implements TransferService {
 
     private CreateResult toResult(WalletTransferDO transfer) {
         return new CreateResult(transfer.getTransferNo(), transfer.getStatus(), transfer.getDelayUntil());
+    }
+
+    /**
+     * 转账结果 + 提交后同步 IM 转账卡片。
+     * 消息注册在 afterCommit：转账失败回滚时不会留下悬空卡片；
+     * 消息发送失败也不会反过来把资金事务拖回滚（详见 {@link TransferMessageNotifier}）。
+     */
+    private CreateResult toResultNotifying(WalletTransferDO transfer, Long payerId, Long payeeId, Long sessionId) {
+        String transferNo = transfer.getTransferNo();
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            // 理论上 create 有 @Transactional，走不到这里；保留兜底避免消息静默丢失
+            transferMessageNotifier.notifyCreated(payerId, payeeId, sessionId, transferNo);
+            return toResult(transfer);
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                transferMessageNotifier.notifyCreated(payerId, payeeId, sessionId, transferNo);
+            }
+        });
+        return toResult(transfer);
     }
 
     private TransferItem toItem(WalletTransferDO transfer) {
