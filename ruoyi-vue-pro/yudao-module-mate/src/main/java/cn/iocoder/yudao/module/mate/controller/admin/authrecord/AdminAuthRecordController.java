@@ -1,4 +1,4 @@
-package cn.iocoder.yudao.module.mate.controller.v1.admin;
+package cn.iocoder.yudao.module.mate.controller.admin.authrecord;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
@@ -8,23 +8,31 @@ import cn.iocoder.yudao.module.mate.dal.dataobject.auth.AuthRecordDO;
 import cn.iocoder.yudao.module.mate.dal.mysql.auth.AuthRecordMapper;
 import cn.iocoder.yudao.module.mate.service.auth.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 
 /**
- * 后台认证审核接口。包路径 controller.admin → 自动加 /admin-api 前缀。
+ * 管理后台 - 认证审核
+ *
+ * <p>包路径 {@code controller.admin.**} 会被 {@code YudaoWebAutoConfiguration} 自动加上
+ * {@code /admin-api} 前缀，因此实际地址是 {@code /admin-api/mate/auth-record/**}，与前端的调用契约一致。
  */
 @Tag(name = "管理后台 - 认证审核")
 @RestController
-@RequestMapping("/api/v1/admin/auth-records")
+@RequestMapping("/mate/auth-record")
 @Validated
 public class AdminAuthRecordController {
 
@@ -37,19 +45,11 @@ public class AdminAuthRecordController {
     public record ReviewReqVO(@NotNull Long recordId, @NotNull Integer action, String reason, Integer schoolId) {}
 
     @GetMapping("/page")
-    @Operation(summary = "认证审核队列(游标)")
+    @Operation(summary = "认证审核队列")
     @PreAuthorize("@ss.hasPermission('mate:auth-record:query')")
-    public CommonResult<cn.iocoder.yudao.module.mate.framework.web.CursorResult<AuthRecordDO>> page(
-            @RequestParam(required = false) String cursor,
-            @RequestParam(defaultValue = "10") Integer size,
-            @RequestParam(value = "verifyResult", required = false) Integer verifyResult) {
-        Long beforeId = (cursor == null || cursor.isBlank()) ? null : Long.valueOf(cursor);
-        java.util.List<AuthRecordDO> rows = authRecordMapper.selectCursorList(beforeId, size, verifyResult);
-        boolean hasMore = rows.size() > size;
-        if (hasMore) rows = rows.subList(0, size);
-        String next = hasMore ? String.valueOf(rows.get(rows.size() - 1).getRecordId()) : null;
-        return success(cn.iocoder.yudao.module.mate.framework.web.CursorResult.of(
-                new cn.iocoder.yudao.module.mate.framework.web.CursorPage<>(rows, next, hasMore)));
+    public CommonResult<PageResult<AuthRecordDO>> page(@Valid PageParam pageParam,
+                                                       @RequestParam(value = "verifyResult", required = false) Integer verifyResult) {
+        return success(authRecordMapper.selectPage(pageParam, verifyResult));
     }
 
     @PutMapping("/review")

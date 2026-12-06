@@ -1,4 +1,4 @@
-package cn.iocoder.yudao.module.mate.controller.v1.admin;
+package cn.iocoder.yudao.module.mate.controller.admin.risk;
 
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
@@ -7,18 +7,26 @@ import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.mate.dal.dataobject.risk.RiskEventDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.risk.RiskReportDO;
 import cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskEventMapper;
+import cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskReportMapper;
 import cn.iocoder.yudao.module.mate.service.risk.ReportService;
 import cn.iocoder.yudao.module.mate.service.risk.RiskService;
 import cn.iocoder.yudao.module.mate.service.risk.SensitiveWordService;
 import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.tags.Tag;
 import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -26,9 +34,15 @@ import java.util.Map;
 
 import static cn.iocoder.yudao.framework.common.pojo.CommonResult.success;
 
+/**
+ * 管理后台 - 风控
+ *
+ * <p>包路径 {@code controller.admin.**} 会被 {@code YudaoWebAutoConfiguration} 自动加上
+ * {@code /admin-api} 前缀，因此实际地址是 {@code /admin-api/mate/risk/**}，与前端的调用契约一致。
+ */
 @Tag(name = "管理后台 - 风控")
 @RestController
-@RequestMapping("/api/v1/admin/risk")
+@RequestMapping("/mate/risk")
 @Validated
 public class AdminRiskController {
 
@@ -41,7 +55,7 @@ public class AdminRiskController {
     @Resource
     private RiskEventMapper riskEventMapper;
     @Resource
-    private cn.iocoder.yudao.module.mate.dal.mysql.risk.RiskReportMapper riskReportMapper;
+    private RiskReportMapper riskReportMapper;
 
     @Schema(name = "AdminRiskReviewReqVO")
     public record ReviewReqVO(@NotNull Long reportId, @NotNull Integer action) {}
@@ -51,19 +65,11 @@ public class AdminRiskController {
     public record ScoreReqVO(@NotNull Long userId, Integer scene, BigDecimal amount) {}
 
     @GetMapping("/report/page")
-    @Operation(summary = "举报工单队列(游标)")
+    @Operation(summary = "举报工单队列")
     @PreAuthorize("@ss.hasPermission('mate:risk:query')")
-    public CommonResult<cn.iocoder.yudao.module.mate.framework.web.CursorResult<RiskReportDO>> reportPage(
-            @RequestParam(required = false) String cursor,
-            @RequestParam(defaultValue = "10") Integer size,
-            @RequestParam(required = false) Integer status) {
-        Long beforeId = (cursor == null || cursor.isBlank()) ? null : Long.valueOf(cursor);
-        java.util.List<RiskReportDO> rows = riskReportMapper.selectCursorList(beforeId, size, status);
-        boolean hasMore = rows.size() > size;
-        if (hasMore) rows = rows.subList(0, size);
-        String next = hasMore ? String.valueOf(rows.get(rows.size() - 1).getReportId()) : null;
-        return success(cn.iocoder.yudao.module.mate.framework.web.CursorResult.of(
-                new cn.iocoder.yudao.module.mate.framework.web.CursorPage<>(rows, next, hasMore)));
+    public CommonResult<PageResult<RiskReportDO>> reportPage(@Valid PageParam pageParam,
+                                                             @RequestParam(required = false) Integer status) {
+        return success(riskReportMapper.selectPage(pageParam, status));
     }
 
     @PutMapping("/report/review")
