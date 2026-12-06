@@ -68,6 +68,24 @@ export const useUserStore = defineStore('user', () => {
     return authLevel.value >= Number(required || 1)
   }
 
+  /**
+   * 等级够就直接用缓存；不够时强制刷新一次再判。
+   *
+   * 场景：用户提交实名 → 管理员审核通过，但前端 profile 还是审核前拉的（authLevel 停在 1），
+   * 这时点发布/购买会被本地门禁拦成「需要 L2 实名认证」，明明已经实名成功。
+   * 只在不足时刷一次，正常用户不会多打请求。
+   */
+  async function ensureLevel(required) {
+    const need = Number(required || 1)
+    if (authLevel.value >= need) return true
+    try {
+      await fetchProfile(true)
+    } catch (e) {
+      return false
+    }
+    return authLevel.value >= need
+  }
+
   return {
     profile,
     loaded,
@@ -82,6 +100,7 @@ export const useUserStore = defineStore('user', () => {
     fetchProfile,
     updateProfile,
     logout,
-    hasLevel
+    hasLevel,
+    ensureLevel
   }
 })

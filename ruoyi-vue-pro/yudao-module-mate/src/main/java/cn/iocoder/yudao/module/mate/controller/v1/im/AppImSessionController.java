@@ -54,7 +54,8 @@ public class AppImSessionController {
                             String name) {
     }
 
-    public record MemberVO(Long userId, Integer role, Long lastReadSeq) {
+    public record MemberVO(Long userId, Integer role, Long lastReadSeq,
+                           String nickname, String avatarUrl, Integer authLevel) {
     }
 
     public record SessionDetailVO(SessionVO session, List<MemberVO> members) {
@@ -159,7 +160,8 @@ public class AppImSessionController {
     public CommonResult<SessionDetailVO> getSession(@PathVariable("id") Long id) {
         ImSessionService.SessionDetail detail = sessionService.getSessionDetail(requireLogin(), id);
         List<MemberVO> members = detail.members().stream()
-                .map(m -> new MemberVO(m.userId(), m.role(), m.lastReadSeq()))
+                .map(m -> new MemberVO(m.userId(), m.role(), m.lastReadSeq(),
+                        m.nickname(), m.avatarUrl(), m.authLevel()))
                 .toList();
         return success(new SessionDetailVO(toVO(detail.session()), members));
     }

@@ -17,7 +17,9 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.stream.Collectors;
 
 import static cn.iocoder.yudao.framework.common.exception.util.ServiceExceptionUtil.exception;
 import static cn.iocoder.yudao.module.mate.enums.ErrorCodeConstants.IM_GROUP_NAME_INVALID;
@@ -104,8 +106,20 @@ public class ImSessionServiceImpl implements ImSessionService {
             throw exception(IM_SESSION_NOT_EXISTS);
         }
         ImSessionMemberDO me = memberMapper.selectBySessionAndUser(sessionId, userId);
-        List<MemberItem> members = memberMapper.selectListBySession(sessionId).stream()
-                .map(m -> new MemberItem(m.getUserId(), m.getRole(), m.getLastReadSeq()))
+        List<ImSessionMemberDO> memberRows = memberMapper.selectListBySession(sessionId);
+        // 一次批量取用户资料：群成员面板要显示昵称/头像，不能只有雪花号
+        Map<Long, SysUserDO> userMap = authService
+                .getUsers(memberRows.stream().map(ImSessionMemberDO::getUserId).toList())
+                .stream()
+                .collect(Collectors.toMap(SysUserDO::getUserId, user -> user, (a, b) -> a));
+        List<MemberItem> members = memberRows.stream()
+                .map(m -> {
+                    SysUserDO user = userMap.get(m.getUserId());
+                    return new MemberItem(m.getUserId(), m.getRole(), m.getLastReadSeq(),
+                            user == null ? null : user.getNickname(),
+                            user == null ? null : user.getAvatarUrl(),
+                            user == null ? null : user.getAuthLevel());
+                })
                 .toList();
         return new SessionDetail(toItem(session, me), members);
     }

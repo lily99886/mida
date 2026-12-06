@@ -340,8 +340,9 @@ async function submitConfirm(confirm, payPassword) {
     payShow.value = false
     await load()
   } catch (e) {
-    // 密码错了留在弹窗里让用户重输，不用重新点一遍
-    payDialog.value?.reset?.()
+    // 密码错了留在弹窗里让用户重输，不用重新点一遍。
+    // 注意不能调 payDialog.reset()：它会清掉全局 pay-error 事件刚写进去的具体原因
+    // （"支付密码错误，还可以重试 N 次"），用户就只剩一个空弹窗，误以为支付失败没原因。
     toastPayFailure(e, e.message || '操作失败')
   } finally {
     confirming.value = false

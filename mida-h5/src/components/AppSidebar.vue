@@ -119,9 +119,10 @@ function isActive(item) {
   return route.path === item.path || route.path.startsWith(`${item.path}/`)
 }
 
-function go(path) {
+async function go(path) {
   menuOpen.value = false
-  if (Number(userStore.authLevel || 1) < 2 && path !== '/publish') {
+  // ensureLevel：缓存等级不足时先刷一次资料，避免刚审核通过就被本地旧数据拦下
+  if (path !== '/publish' && !(await userStore.ensureLevel(2))) {
     // 与页面内的发布校验保持一致：先提示再跳认证中心
     showToast('发布内容需要 L2 实名认证')
     router.push({ name: 'authCenter', query: { from: path } })

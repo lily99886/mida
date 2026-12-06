@@ -218,8 +218,9 @@ function onSelectCity({ code }) {
   refresh()
 }
 
-function onPublish() {
-  if (userStore.authLevel < 2) {
+async function onPublish() {
+  // 管理员刚审核通过时前端 profile 还是旧的，直接看缓存会误拦「需要 L2」
+  if (!(await userStore.ensureLevel(2))) {
     showToast('发布闲置需要 L2 实名认证')
     router.push({ name: 'authCenter', query: { from: '/market/publish' } })
     return

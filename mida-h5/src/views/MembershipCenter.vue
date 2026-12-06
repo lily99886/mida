@@ -293,8 +293,14 @@ async function onPayConfirm(payPassword) {
   const plan = selectedPlan.value
   submitting.value = true
   try {
-    await createMembershipOrder({ planId: plan.planId, payPassword })
+    const result = await createMembershipOrder({ planId: plan.planId, payPassword })
     payDialogShow.value = false
+    // 后端带了支付密码才会扣款成功并返回 status=2；0 表示只建了待支付单，不能谎报开通成功
+    if (Number(result?.status) !== 2) {
+      showToast('订单已创建，但支付未完成，请在下方订单里继续支付')
+      await load()
+      return
+    }
     showSuccessToast(`${plan.name}已开通，权益立即生效`)
     await load()
   } catch (e) {

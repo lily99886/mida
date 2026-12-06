@@ -72,7 +72,12 @@ public interface ImSessionService {
                        String name) {
     }
 
-    record MemberItem(Long userId, Integer role, Long lastReadSeq) {
+    /**
+     * 群成员。只带 userId 时页面只能显示 19 位雪花号，
+     * 所以昵称/头像/等级一起给出（群成员面板、@人、转账选人都要用）。
+     */
+    record MemberItem(Long userId, Integer role, Long lastReadSeq,
+                      String nickname, String avatarUrl, Integer authLevel) {
     }
 
     record SessionDetail(SessionItem session, List<MemberItem> members) {

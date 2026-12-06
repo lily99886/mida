@@ -176,7 +176,9 @@ async function onCreate() {
   try {
     const data = await createGroupSession({
       name,
-      memberIds: selected.value.map((item) => Number(item.userId))
+      // 必须传字符串：19 位雪花号过 Number() 会丢精度（...849 → ...848），
+      // 建群时就会把根本不存在的用户 ID 写进成员表，后面拉人/群成员全乱。
+      memberIds: selected.value.map((item) => String(item.userId))
     })
     const sessionId = data?.sessionId
     nameShow.value = false
