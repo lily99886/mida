@@ -234,7 +234,8 @@ import {
   appendLocalMessage,
   getLocalThread,
   isLocalSessionId,
-  listLocalMessages
+  listLocalMessages,
+  removeLocalThread
 } from '@/utils/localChat'
 
 const route = useRoute()
@@ -692,7 +693,7 @@ async function onMenuAction(kind) {
     try {
       await showConfirmDialog({
         title: '删除搭子',
-        message: '删除后你们将不再是搭子，当前聊天会从双方消息列表移除；\n对方再给你发消息会被拒绝，需要重新互相喜欢才能加回。',
+        message: '删除后你们将不再是搭子，和对方的单聊会从消息列表移除；\n共同群聊不受影响，对方仍会在群里。\n对方再给你发消息会被拒绝，需要重新互相喜欢才能加回。',
         confirmButtonText: '删除',
         confirmButtonColor: '#ef4444'
       })
@@ -701,6 +702,7 @@ async function onMenuAction(kind) {
     }
     try {
       await deleteFriend(peerId.value)
+      removeLocalThread(peerId.value)
       clearHistory(sessionId)
       showSuccessToast('已删除搭子')
       router.replace('/sessions')

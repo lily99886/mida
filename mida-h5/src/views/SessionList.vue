@@ -64,7 +64,7 @@ import { listSessions } from '@/api/im'
 import { listFriends } from '@/api/friend'
 import { normalizeMatch } from '@/utils/friendList'
 import { clearedAtOf, isMuted as mutedOf, isPinned as pinnedOf } from '@/utils/chatPrefs'
-import { ensureLocalThreads, isRealSessionId, listLocalThreads } from '@/utils/localChat'
+import { ensureLocalThreads, isRealSessionId, listLocalThreads, pruneLocalThreads } from '@/utils/localChat'
 import { shortTimeText } from '@/utils/time'
 import { useUserStore } from '@/stores/user'
 
@@ -96,9 +96,12 @@ async function fetchPage({ cursor, size }) {
     try {
       const friends = await listFriends({ size: 50 })
       const rows = (friends?.list || []).map((item) => normalizeMatch(item))
+      // 先裁掉已不是好友的本地会话：删好友时后端只归档真实会话，
+      // localStorage 里的「还没聊过」线程不会自动消失，不裁就永远挂在列表里。
+      pruneLocalThreads(rows.map((item) => item.userId))
       ensureLocalThreads(rows.filter((item) => !isRealSessionId(item.sessionId)))
     } catch (e) {
-      // 好友接口不可用时不影响真实会话展示
+      // 好友接口不可用时不影响真实会话展示，也不做裁剪（避免误清本地记录）
     }
     local = listLocalThreads()
   }

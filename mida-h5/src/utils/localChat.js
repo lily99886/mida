@@ -101,6 +101,49 @@ export function ensureLocalThreads(friends = []) {
   return friends.map((friend) => ensureLocalThread(friend)).filter(Boolean)
 }
 
+/**
+ * 删除某个搭子的本地会话（含历史消息）。
+ * 删好友必须调用：本地会话只存在 localStorage 里，后端归档不会带走它，
+ * 不主动删就会一直挂在消息列表显示「还没聊过」——就是"删了还在"的根因。
+ */
+export function removeLocalThread(peerId) {
+  const userId = String(peerId ?? '')
+  if (!userId) return false
+  const sessionId = localSessionIdFor(userId)
+  const all = threads()
+  if (!all[sessionId]) return false
+  delete all[sessionId]
+  saveThreads(all)
+  const allMessages = messages()
+  delete allMessages[sessionId]
+  saveMessages(allMessages)
+  return true
+}
+
+/**
+ * 按当前好友列表裁剪本地会话：不在好友列表里的线程直接删掉。
+ * 只在好友接口成功返回时调用（接口失败时传 null，避免把本地会话全清空）。
+ */
+export function pruneLocalThreads(friendIds) {
+  if (!Array.isArray(friendIds)) return 0
+  const keep = new Set(friendIds.map((id) => String(id ?? '')).filter(Boolean))
+  const all = threads()
+  const allMessages = messages()
+  let removed = 0
+  for (const [sessionId, thread] of Object.entries(all)) {
+    if (!isLocalSessionId(sessionId)) continue
+    if (keep.has(String(thread?.peerId || thread?.target?.userId || ''))) continue
+    delete all[sessionId]
+    delete allMessages[sessionId]
+    removed += 1
+  }
+  if (removed) {
+    saveThreads(all)
+    saveMessages(allMessages)
+  }
+  return removed
+}
+
 export function getLocalThread(sessionId) {
   return threads()[String(sessionId || '')] || null
 }

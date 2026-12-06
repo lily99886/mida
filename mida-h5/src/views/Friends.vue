@@ -93,7 +93,7 @@ import UserCardPopup from '@/components/UserCardPopup.vue'
 import { deleteFriend, listFriends } from '@/api/friend'
 import { normalizeMatch, filterFriends, matchedAtText } from '@/utils/friendList'
 import { loadFriendRequests } from '@/utils/friendRequests'
-import { ensureLocalThread, isRealSessionId } from '@/utils/localChat'
+import { ensureLocalThread, isRealSessionId, removeLocalThread } from '@/utils/localChat'
 
 const router = useRouter()
 const keyword = ref('')
@@ -147,13 +147,15 @@ function onTransfer(item) {
 
 /**
  * 删除搭子：与聊天页的"删除搭子"同一语义（微信里从通讯录删和从聊天删是一回事）。
- * 删除后双方不再是搭子、会话从消息列表移除，所以这里删完直接重拉列表。
+ * 后端会归档两人的单聊、解除双向关注；前端还要清掉 localStorage 里的本地会话，
+ * 否则消息列表会一直挂着一条"还没聊过"的假会话（删了还在的根因）。
+ * 群聊不受影响：退出的只是单聊关系，共同群里的成员身份保留。
  */
 async function onDelete(item) {
   try {
     await showConfirmDialog({
       title: `删除 ${item.nickname}？`,
-      message: '删除后你们将不再是搭子，对方的聊天也会从消息列表中移除；\n对方再给你发消息会被拒绝，需要重新互相喜欢才能加回。',
+      message: '删除后你们将不再是搭子，和对方的单聊会从消息列表移除；\n共同群聊不受影响，对方仍会在群里。\n对方再给你发消息会被拒绝，需要重新互相喜欢才能加回。',
       confirmButtonText: '删除',
       confirmButtonColor: '#ef4444'
     })
@@ -162,6 +164,7 @@ async function onDelete(item) {
   }
   try {
     await deleteFriend(item.userId)
+    removeLocalThread(item.userId)
     showSuccessToast('已删除搭子')
     listRef.value?.refresh?.()
   } catch (e) {
