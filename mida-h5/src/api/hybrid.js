@@ -1,4 +1,3 @@
-const REAL_BASE = import.meta.env.VITE_REAL_API_BASE || '/app-api/mate'
 const V1_BASE = import.meta.env.VITE_V1_BASE || '/api/v1'
 const CITY_DEFAULT = {
   cityCode: '513401',
@@ -159,7 +158,7 @@ const MEMBER_PLAN_MAP = {
 }
 
 /**
- * 把前端现有的 API 路径改写到后端实际提供的 /app-api/mate 路径。
+ * 把前端现有的 API 路径映射到后端真实接口，并统一走 /api/v1。
  * 返回 false 表示这条请求后端还没有，继续交给前端 Mock。
  */
 export function adaptHybridRequest(config) {
@@ -185,37 +184,34 @@ export function adaptHybridRequest(config) {
   } else if (path === '/users/profile' && (method === 'GET' || method === 'PUT')) {
     url = '/auth/profile'
   } else if (path === '/demands' && method === 'GET') {
-    url = '/demand/page'
-    params.pageNo = Number(params.cursor || 1)
-    params.pageSize = Number(params.size || 10)
-    delete params.cursor
-    delete params.size
+    /**
+     * 后端就是 GET /api/v1/demands（cursor/size 游标分页），路径与前端一致。
+     * 旧实现改写成 /demand/page 并发往 /app-api/mate，后端没有这个地址，
+     * 广场首页直接报「请求地址不存在: /app-api/mate/demand/page」。
+     */
+    return useV1(config, path, path, 'demand-list', params)
   } else if (path === '/demands' && method === 'POST') {
-    url = '/demand/create'
+    return useV1(config, path, path, 'demand-create')
   } else if (/^\/demands\/[^/]+$/.test(path) && method === 'GET') {
-    url = '/demand/get'
-    params.id = path.split('/')[2]
-  } else if (/^\/demands\/[^/]+\/signups$/.test(path)) {
-    url = path.replace('/demands', '/demand')
-  } else if (/^\/demands\/[^/]+\/signups\/[^/]+$/.test(path) && method === 'PATCH') {
-    url = path.replace('/demands', '/demand')
-  } else if (/^\/demands\/[^/]+\/formation$/.test(path)) {
-    url = path.replace('/demands', '/demand')
+    return useV1(config, path, path, 'demand-detail')
+  } else if (/^\/demands\/[^/]+\/signups$/.test(path) && method === 'GET') {
+    return useV1(config, path, path, 'demand-signups')
+  } else if (/^\/demands\//.test(path)) {
+    // 报名/审核/成团/进度：后端路径与前端一致，响应前端也直接可用
+    return useV1(config, path, path, 'plain')
   } else if (path === '/users/location' && method === 'POST') {
-    url = '/match/location'
+    // POST /api/v1/users/location（旧实现发往 /match/location，后端无此地址）
+    return useV1(config, path, path, 'plain')
   } else if (path === '/nearby/users' && method === 'GET') {
-    url = '/match/nearby'
-    params.cityCode = params.cityCode || CITY_DEFAULT.cityCode
-    params.longitude = Number(params.longitude || CITY_DEFAULT.longitude)
-    params.latitude = Number(params.latitude || CITY_DEFAULT.latitude)
-    params.radius = Number(params.radius || CITY_DEFAULT.radius)
-    delete params.cursor
-    delete params.size
-    delete params.gender
+    // GET /api/v1/nearby/users：参数与前端一致（cityCode/radius/gender/cursor/size），
+    // 半径后端按米换算成公里，不需要前端再补经纬度默认值
+    return useV1(config, path, path, 'nearby-list', params)
   } else if (path === '/matches/swipes' && method === 'POST') {
-    url = '/match/swipes'
+    // POST /api/v1/matches/swipes（旧实现发往 /match/swipes）
+    return useV1(config, path, path, 'plain')
   } else if (path === '/reports' && method === 'POST') {
-    url = '/report/create'
+    // POST /api/v1/reports（旧实现发往 /report/create）
+    return useV1(config, path, path, 'plain')
   } else {
     // 后端还有一组 /api/v1 的业务接口，路径和前端基本一致。
     if (path === '/wallet' && method === 'GET') {
@@ -339,14 +335,12 @@ export function adaptHybridRequest(config) {
   config.url = url
   config.params = params
   /**
-   * 认证接口和 mate 业务接口不是同一个前缀：
-   * mate 的控制器都在 /api/v1（transfer、sessions、messages…），
-   * 只有认证在 /api/v1/auth/**。之前统一拼 REAL_BASE(/app-api/mate)，
-   * 请求会被 app-api 的鉴权过滤器先拦下，登录直接返回 401「账号未登录」。
-   * 所以凡是 /auth/**（含 /users/profile 被改写成 /auth/profile 的）一律走 V1。
+   * C 端接口（认证 + 全部 mate 业务）都挂在 /api/v1/**。
+   * 历史实现把非认证请求统一拼 REAL_BASE(/app-api/mate)，但后端没有这一组地址：
+   * 登录被鉴权过滤器拦成 401，广场 /demands、附近 /nearby/users 等直接 404「请求地址不存在」。
+   * 现在统一走 V1，路径本身与后端一致，不再做多余改写。
    */
-  const isAuthPath = url.startsWith('/auth/') || path.startsWith('/auth/')
-  config.baseURL = isAuthPath ? V1_BASE : REAL_BASE
+  config.baseURL = V1_BASE
   config.__hybridReal = true
   config.__hybridOriginalPath = path
   config.__hybridPageNo = params.pageNo
@@ -415,7 +409,20 @@ function adaptV1Response(response) {
   const type = response.config.__hybridV1Type
   const data = body.data
 
-  if (type === 'wallet' && data) {
+  if (type === 'demand-list' && data) {
+    body.data = { ...data, list: Array.isArray(data.list) ? data.list.map(normalizeDemand) : [] }
+  } else if (type === 'demand-detail' && data) {
+    // 后端 GET /demands/{id} 只返回需求本体，报名状态由 /progress 单独取
+    body.data = { demand: normalizeDemand(data), signupStatus: null }
+  } else if (type === 'demand-create') {
+    body.data = { demandId: String(data), status: 1 }
+  } else if (type === 'demand-signups') {
+    const signups = Array.isArray(data) ? data : []
+    body.data = { list: signups, total: signups.length, nextCursor: '', hasMore: false }
+  } else if (type === 'nearby-list' && data) {
+    const list = (Array.isArray(data.list) ? data.list : []).map(normalizeNearby)
+    body.data = { ...data, list, total: list.length }
+  } else if (type === 'wallet' && data) {
     body.data = {
       ...data,
       available: Number(data.available || 0),

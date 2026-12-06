@@ -1,11 +1,12 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 let adaptHybridRequest
+let adaptHybridResponse
 
 beforeAll(async () => {
   vi.stubEnv('VITE_API_MODE', 'hybrid')
   vi.resetModules()
-  ;({ adaptHybridRequest } = await import('@/api/hybrid'))
+  ;({ adaptHybridRequest, adaptHybridResponse } = await import('@/api/hybrid'))
 })
 
 function config(url, method) {
@@ -13,11 +14,41 @@ function config(url, method) {
 }
 
 describe('混合模式后端路径映射', () => {
-  it('举报走 mate 的 report/create', () => {
-    const cfg = config('/reports', 'post')
+  it('广场/需求走 /api/v1/demands，不再改写成后端不存在的 /demand/page', () => {
+    for (const [url, method] of [
+      ['/demands', 'get'],
+      ['/demands', 'post'],
+      ['/demands/88', 'get'],
+      ['/demands/88/signups', 'post'],
+      ['/demands/88/progress', 'get']
+    ]) {
+      const cfg = config(url, method)
+      expect(adaptHybridRequest(cfg), `${method} ${url}`).toBe(true)
+      expect(cfg.url, `${method} ${url}`).toBe(url)
+      expect(cfg.baseURL).toBe('/api/v1')
+    }
+  })
+
+  it('附近、滑动、定位上报、举报都透传到 /api/v1 同名路径', () => {
+    for (const [url, method] of [
+      ['/nearby/users', 'get'],
+      ['/matches/swipes', 'post'],
+      ['/users/location', 'post'],
+      ['/reports', 'post']
+    ]) {
+      const cfg = config(url, method)
+      expect(adaptHybridRequest(cfg), `${method} ${url}`).toBe(true)
+      expect(cfg.url, `${method} ${url}`).toBe(url)
+      expect(cfg.baseURL).toBe('/api/v1')
+    }
+  })
+
+  it('附近的人保留 cursor/size/gender，不再被改写成经纬度查询', () => {
+    const cfg = config('/nearby/users', 'get')
+    cfg.params = { cursor: '120', size: 10, gender: 2, cityCode: '440300', radius: 3000 }
     expect(adaptHybridRequest(cfg)).toBe(true)
-    expect(cfg.url).toBe('/report/create')
-    expect(cfg.baseURL).toBe('/app-api/mate')
+    expect(cfg.params).toEqual({ cursor: '120', size: 10, gender: 2, cityCode: '440300', radius: 3000 })
+    expect(cfg.baseURL).toBe('/api/v1')
   })
 
   it('支付订单查询走 v1 orders', () => {
@@ -63,5 +94,34 @@ describe('混合模式后端路径映射', () => {
       expect(adaptHybridRequest(cfg), `${method} ${url}`).toBe(true)
       expect(cfg.baseURL, `${method} ${url}`).toBe('/api/v1')
     }
+  })
+
+  it('需求列表/详情/附近响应仍被归一化成页面要的结构', () => {
+    const wrap = (type, data) => ({
+      data: { code: 0, data },
+      config: { __hybridV1: true, __hybridV1Type: type, method: 'get', params: {} }
+    })
+
+    const list = adaptHybridResponse(
+      wrap('demand-list', {
+        list: [{ demandId: 9, publisherId: 3, createTime: '2026-12-06 10:00:00', title: '爬山' }],
+        nextCursor: '',
+        hasMore: false
+      })
+    )
+    expect(list.data.data.list[0].demandId).toBe('9') // 雪花号转字符串，避免前端精度丢失
+    expect(list.data.data.list[0].publisherId).toBe('3')
+    expect(list.data.data.list[0].createdAt).toBeTruthy()
+
+    const detail = adaptHybridResponse(wrap('demand-detail', { demandId: 9, createTime: '2026-12-06 10:00:00' }))
+    expect(detail.data.data.demand.demandId).toBe('9')
+    expect(detail.data.data).toHaveProperty('signupStatus')
+
+    const nearby = adaptHybridResponse(
+      wrap('nearby-list', { list: [{ userId: 7, distanceKm: 1.24 }], nextCursor: '', hasMore: false })
+    )
+    expect(nearby.data.data.list[0].userId).toBe('7')
+    expect(nearby.data.data.list[0].distance).toBe('1.2km')
+    expect(nearby.data.data.list[0].schoolName).toBe('')
   })
 })
