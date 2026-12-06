@@ -55,8 +55,17 @@ public interface DemandService {
      */
     MateDemandDO getDemandForViewer(Long demandId, Long viewerId);
 
-    /** 后台审核需求：action=1 通过(招募中) / 2 驳回(关闭) */
+    /** 后台审核需求：action=1 通过(招募中) / 2 驳回(已驳回 + 原因，发起者可修改重提) */
     void reviewDemand(Long demandId, Integer action);
+
+    /**
+     * 后台审核需求（带驳回原因与审核人）：通过 → 招募中并通知发起者；
+     * 驳回 → 已驳回 + 原因，审批台账同步更新，"我的申请"能看到原因。
+     */
+    void reviewDemand(Long demandId, Integer action, String reason, Long auditorId, String auditorName);
+
+    /** 我在这个需求里的报名状态：0待审核 1已通过 2已拒绝 3已退出，null 表示没报过名 */
+    Integer mySignupStatus(Long demandId, Long userId);
 
     Long signup(Long userId, Long demandId, String message);
 

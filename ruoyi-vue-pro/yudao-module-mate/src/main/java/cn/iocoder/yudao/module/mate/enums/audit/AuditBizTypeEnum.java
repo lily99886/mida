@@ -12,7 +12,8 @@ public enum AuditBizTypeEnum {
 
     GOODS("goods", "闲置物品"),
     AUTH("auth", "实名认证"),
-    REPORT("report", "举报");
+    REPORT("report", "举报"),
+    DEMAND("demand", "搭子需求");
 
     private final String type;
     private final String name;

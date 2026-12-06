@@ -269,11 +269,12 @@ async function onCreate() {
 
 .group-create__bar {
   position: fixed;
-  left: 50%;
+  left: calc(var(--mida-shell-left) + var(--mida-nav-width));
+  right: var(--mida-shell-left);
   bottom: 0;
-  transform: translateX(-50%);
-  width: 100%;
-  max-width: var(--mida-shell-width);
+  width: auto;
+  max-width: none;
+  transform: none;
   display: flex;
   align-items: center;
   justify-content: space-between;

@@ -4,7 +4,7 @@
       <div>
         <div class="panel-title">需求审核台</div>
         <div class="panel-desc">
-          A2 发布的需求先进入“审核中”。通过后变成“招募中”并在广场展示，驳回则关闭。
+          A2 发布的需求先进入“审核中”。通过后变成“招募中”并在广场展示；驳回进入“已驳回”并写明原因，发起者可按原因修改重提。
         </div>
       </div>
       <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
@@ -15,6 +15,7 @@
         <el-select v-model="statusFilter" style="width: 150px" @change="onFilterChange">
           <el-option label="待审核" value="1" />
           <el-option label="招募中" value="2" />
+          <el-option label="已驳回" value="7" />
           <el-option label="已关闭" value="6" />
           <el-option label="全部需求" value="all" />
         </el-select>
@@ -113,19 +114,34 @@
               </el-descriptions-item>
             </el-descriptions>
 
+            <div v-if="selected.rejectReason" class="detail-note detail-note--reject">
+              <div class="detail-note__title">驳回原因（发起者可见）</div>
+              <div class="detail-note__body">{{ selected.rejectReason }}</div>
+            </div>
+
             <div v-if="selected.description" class="detail-note">
               <div class="detail-note__title">详细说明</div>
               <div class="detail-note__body">{{ selected.description }}</div>
             </div>
 
             <div v-if="selected.status === 1 && !confirming" class="drawer-actions">
-              <el-button type="danger" plain :disabled="reviewing > 0" @click="confirming = 2">驳回并关闭</el-button>
+              <el-button type="danger" plain :disabled="reviewing > 0" @click="confirming = 2">驳回并说明原因</el-button>
               <el-button type="primary" :disabled="reviewing > 0" @click="confirming = 1">通过并招募</el-button>
             </div>
             <div v-if="selected.status === 1 && confirming" class="review-confirm">
               <div class="review-confirm__text">
-                {{ confirming === 1 ? '通过后需求会进入招募中，并在 A2 广场展示。' : '驳回后需求会直接关闭，不再展示。' }}
+                {{ confirming === 1 ? '通过后需求会进入招募中，并在 A2 广场展示。' : '驳回后需求进入“已驳回”，发起者能看到原因并修改重提。' }}
               </div>
+              <el-input
+                v-if="confirming === 2"
+                v-model="rejectReason"
+                type="textarea"
+                :rows="3"
+                maxlength="255"
+                show-word-limit
+                placeholder="请填写驳回原因（必填），发起者会按这条原因修改"
+                style="margin-top: 10px"
+              />
               <div class="review-confirm__actions">
                 <el-button :disabled="reviewing > 0" @click="confirming = 0">取消</el-button>
                 <el-button
@@ -170,6 +186,7 @@ const drawerVisible = ref(false)
 const selected = ref(null)
 const confirming = ref(0)
 const reviewing = ref(0)
+const rejectReason = ref('')
 
 function statusTag(status) {
   return {
@@ -179,7 +196,8 @@ function statusTag(status) {
     3: { text: '已成团', type: 'success' },
     4: { text: '进行中', type: 'primary' },
     5: { text: '已结束', type: 'info' },
-    6: { text: '已关闭', type: 'info' }
+    6: { text: '已关闭', type: 'info' },
+    7: { text: '已驳回', type: 'danger' }
   }[status] || { text: '未知', type: 'info' }
 }
 
@@ -220,18 +238,25 @@ function onSizeChange() {
 function openDetail(row) {
   selected.value = { ...row }
   confirming.value = 0
+  rejectReason.value = row.rejectReason || ''
   drawerVisible.value = true
 }
 
 async function review(action) {
   if (!selected.value) return
   const isPass = action === 1
+  const reason = rejectReason.value.trim()
+  if (!isPass && !reason) {
+    ElMessage.warning('驳回必须填写原因，发起者要按原因修改')
+    return
+  }
   reviewing.value = action
   try {
-    await reviewDemand({ demandId: selected.value.demandId, action })
-    ElMessage.success(isPass ? '已通过，需求进入招募中' : '已驳回，需求已关闭')
+    await reviewDemand({ demandId: selected.value.demandId, action, reason: isPass ? undefined : reason })
+    ElMessage.success(isPass ? '已通过，需求进入招募中' : '已驳回，发起者可修改重提')
     confirming.value = 0
     drawerVisible.value = false
+    rejectReason.value = ''
     await load()
   } catch (e) {
     ElMessage.error(e.message || '操作失败')
@@ -263,6 +288,14 @@ onMounted(load)
   line-height: 1.7;
   color: #1f2329;
   white-space: pre-wrap;
+}
+
+.detail-note--reject {
+  background: #fff2f0;
+}
+
+.detail-note--reject .detail-note__title {
+  color: #a8071a;
 }
 
 .review-confirm {

@@ -341,6 +341,16 @@ describe('混合模式后端路径映射', () => {
     expect(detail.data.data.demand.demandId).toBe('9')
     expect(detail.data.data).toHaveProperty('signupStatus')
 
+    // 新后端返回 { demand, signupStatus }：报名状态跟着详情回，前端不再拉报名列表（非参与者会 1004）
+    const wrapped = adaptHybridResponse(
+      wrap('demand-detail', {
+        demand: { demandId: 10, publisherId: 4, status: 1, rejectReason: '', createTime: '2026-12-06 10:00:00' },
+        signupStatus: 0
+      })
+    )
+    expect(wrapped.data.data.demand.demandId).toBe('10')
+    expect(wrapped.data.data.signupStatus).toBe(0)
+
     const nearby = adaptHybridResponse(
       wrap('nearby-list', { list: [{ userId: 7, distanceKm: 1.24 }], nextCursor: '', hasMore: false })
     )

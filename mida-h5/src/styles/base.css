@@ -11,6 +11,11 @@
   --mida-radius: 14px;
   --mida-shadow: 0 8px 24px rgba(31, 35, 41, 0.06);
   --mida-shell-width: 1440px;
+  /* 桌面端左侧导航占宽 + 整个外壳的左右留白：
+     所有 position:fixed 的顶栏/底栏都按这两个变量对齐到"正文列"，
+     否则 left:50% + width:100% 会把输入框铺到导航下面，看起来像两个模块叠在一起。 */
+  --mida-nav-width: 0px;
+  --mida-shell-left: max(0px, calc(50% - var(--mida-shell-width) / 2));
 
   /* Vant 主题色统一成觅搭橙 */
   --van-primary-color: #ff7a45;
@@ -94,11 +99,11 @@ body {
 }
 
 .van-tabbar--fixed {
-  left: 50% !important;
-  right: auto !important;
-  transform: translateX(-50%);
-  width: 100%;
-  max-width: var(--mida-shell-width);
+  left: calc(var(--mida-shell-left) + var(--mida-nav-width)) !important;
+  right: var(--mida-shell-left) !important;
+  transform: none;
+  width: auto;
+  max-width: none;
   z-index: 20 !important;
   background: #fff;
   border-radius: 18px 18px 0 0;
@@ -112,13 +117,20 @@ body {
   max-width: 180px;
 }
 .van-nav-bar--fixed {
-  left: 50% !important;
-  right: auto !important;
-  transform: translateX(-50%);
-  width: 100%;
-  max-width: var(--mida-shell-width);
+  left: calc(var(--mida-shell-left) + var(--mida-nav-width)) !important;
+  right: var(--mida-shell-left) !important;
+  transform: none;
+  width: auto;
+  max-width: none;
   background: rgba(255, 255, 255, 0.94) !important;
   border-bottom: 1px solid rgba(31, 35, 41, 0.045);
+}
+
+/* 桌面端：正文让出左侧导航，顶栏/底栏也跟着右移，避免盖住功能栏 */
+@media (min-width: 1024px) {
+  :root {
+    --mida-nav-width: 232px;
+  }
 }
 
 .van-nav-bar__title {

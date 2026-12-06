@@ -12,7 +12,9 @@ import cn.iocoder.yudao.module.mate.dal.mysql.im.NotifyRecordMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.match.MateDemandMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.match.MateSignupMapper;
 import cn.iocoder.yudao.module.mate.enums.DemandStatusEnum;
+import cn.iocoder.yudao.module.mate.enums.audit.AuditBizTypeEnum;
 import cn.iocoder.yudao.module.mate.event.DemandFormedEvent;
+import cn.iocoder.yudao.module.mate.service.audit.AuditService;
 import jakarta.annotation.Resource;
 import org.redisson.api.RLock;
 import org.redisson.api.RedissonClient;
@@ -46,6 +48,8 @@ public class DemandServiceImpl implements DemandService {
     private RedissonClient redissonClient;
     @Resource
     private ApplicationEventPublisher eventPublisher;
+    @Resource
+    private AuditService auditService;
 
     /** 广场允许暴露的需求状态：招募中/已成团/进行中/已结束（审核中、已关闭、草稿不对外） */
     private static final Set<Integer> PUBLIC_STATUS = Set.of(
@@ -54,6 +58,7 @@ public class DemandServiceImpl implements DemandService {
 
     @Override
     @Idempotent(timeout = 10)
+    @Transactional(rollbackFor = Exception.class)
     public Long createDemand(Long userId, MateDemandDO demand) {
         if (demand.getTitle() == null || demand.getTitle().trim().isEmpty()
                 || demand.getTitle().length() > 60) {
@@ -95,13 +100,30 @@ public class DemandServiceImpl implements DemandService {
         // 发布先进入审核中，A1 后台审核通过后才在广场可见
         demand.setStatus(DemandStatusEnum.AUDITING.getStatus());
         demandMapper.insert(demand);
+        // 同步落一条审批台账：管理台审核队列、"我的申请"都读同一份数据
+        auditService.submit(AuditBizTypeEnum.DEMAND.getType(), demand.getDemandId(), userId,
+                "需求：" + demand.getTitle(), summaryOf(demand));
         return demand.getDemandId();
     }
 
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void reviewDemand(Long demandId, Integer action) {
+        reviewDemand(demandId, action, null, null, "系统审核");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void reviewDemand(Long demandId, Integer action, String reason, Long auditorId, String auditorName) {
         if (action == null || (action != 1 && action != 2)) {
+            throw exception(PARAM_INVALID);
+        }
+        String trimmed = StrUtil.trim(reason);
+        // 驳回必须给出原因：发起者要据此修改重提，没原因等于让人瞎猜
+        if (action == 2 && StrUtil.isBlank(trimmed)) {
+            throw exception(AUDIT_REASON_REQUIRED);
+        }
+        if (trimmed != null && trimmed.length() > 255) {
             throw exception(PARAM_INVALID);
         }
         RLock lock = redissonClient.getLock("lock:demand:review:" + demandId);
@@ -111,17 +133,50 @@ public class DemandServiceImpl implements DemandService {
             if (demand.getStatus() == null || demand.getStatus() != DemandStatusEnum.AUDITING.getStatus()) {
                 throw exception(DEMAND_STATUS_INVALID);
             }
-            DemandStatusEnum target = action == 1 ? DemandStatusEnum.RECRUITING : DemandStatusEnum.CLOSED;
+            DemandStatusEnum target = action == 1 ? DemandStatusEnum.RECRUITING : DemandStatusEnum.REJECTED;
             if (!DemandStatusEnum.canTransition(demand.getStatus(), target.getStatus())) {
                 throw exception(DEMAND_STATUS_INVALID);
             }
             MateDemandDO update = new MateDemandDO();
             update.setDemandId(demandId);
             update.setStatus(target.getStatus());
+            // 通过时清空历史驳回原因；驳回时落原因给发起者看
+            update.setRejectReason(action == 1 ? "" : trimmed);
             demandMapper.updateById(update);
+            // 审批台账与业务状态同事务落库：我的申请/管理台看到的口径与需求状态永远一致
+            ensureAuditTask(demand);
+            if (action == 1) {
+                auditService.approveByBiz(AuditBizTypeEnum.DEMAND.getType(), demandId, auditorId, auditorName);
+                notify(demand.getPublisherId(), "DEMAND_APPROVED",
+                        "你的需求「" + demand.getTitle() + "」已通过审核，已在广场展示，可以开始招募搭子了");
+            } else {
+                auditService.rejectByBiz(AuditBizTypeEnum.DEMAND.getType(), demandId, trimmed, auditorId, auditorName);
+                notify(demand.getPublisherId(), "DEMAND_REJECTED",
+                        "你的需求「" + demand.getTitle() + "」被驳回：" + trimmed + "，修改后可重新提交审核");
+            }
         } finally {
             lock.unlock();
         }
+    }
+
+    /**
+     * 老数据（本次改造前发布、没有审批台账的需求）在审核时要先把台账补出来，
+     * 否则 approveByBiz 会报"审批单不存在"，管理员对着存量需求永远点不了通过。
+     */
+    private boolean ensureAuditTask(MateDemandDO demand) {
+        if (auditService.getByBiz(AuditBizTypeEnum.DEMAND.getType(), demand.getDemandId()) != null) {
+            return false;
+        }
+        auditService.submit(AuditBizTypeEnum.DEMAND.getType(), demand.getDemandId(), demand.getPublisherId(),
+                "需求：" + demand.getTitle(), summaryOf(demand));
+        return true;
+    }
+
+    private String summaryOf(MateDemandDO demand) {
+        return StrUtil.maxLength(StrUtil.nullToEmpty(demand.getActivityType()) + " · "
+                + StrUtil.nullToEmpty(demand.getLocationName()) + " · "
+                + (demand.getNeedCount() == null ? "" : demand.getNeedCount() + "人")
+                + (StrUtil.isBlank(demand.getDescription()) ? "" : " · " + demand.getDescription()), 500);
     }
 
     @Override
@@ -139,17 +194,20 @@ public class DemandServiceImpl implements DemandService {
         if (viewerId != null && viewerId.equals(demand.getPublisherId())) {
             return demand;
         }
-        Integer status = demand.getStatus();
-        boolean publiclyVisible = status != null
-                && (status == DemandStatusEnum.RECRUITING.getStatus()
-                || status == DemandStatusEnum.FORMED.getStatus()
-                || status == DemandStatusEnum.ONGOING.getStatus()
-                || status == DemandStatusEnum.FINISHED.getStatus());
-        if (!publiclyVisible) {
-            // 审核中、已关闭、草稿对非发起者统一按“不存在”处理，避免泄露待审内容
+        if (!DemandStatusEnum.isPublic(demand.getStatus())) {
+            // 审核中、已驳回、已关闭、草稿对非发起者统一按“不存在”处理，避免泄露待审内容
             throw exception(DEMAND_NOT_EXISTS);
         }
         return demand;
+    }
+
+    @Override
+    public Integer mySignupStatus(Long demandId, Long userId) {
+        if (demandId == null || userId == null) {
+            return null;
+        }
+        MateSignupDO signup = signupMapper.selectByDemandAndUser(demandId, userId);
+        return signup == null ? null : signup.getAuditStatus();
     }
 
     @Override
@@ -216,8 +274,11 @@ public class DemandServiceImpl implements DemandService {
             throw exception(RESOURCE_OWNER_MISMATCH);
         }
         // 已成团/进行中之后不允许改：报名者是基于旧条件报的，改了等于偷换条件
-        if (demand.getStatus() != DemandStatusEnum.AUDITING.getStatus()
-                && demand.getStatus() != DemandStatusEnum.RECRUITING.getStatus()) {
+        Integer before = demand.getStatus();
+        boolean editable = before != null && (before == DemandStatusEnum.AUDITING.getStatus()
+                || before == DemandStatusEnum.RECRUITING.getStatus()
+                || before == DemandStatusEnum.REJECTED.getStatus());
+        if (!editable) {
             throw exception(DEMAND_STATUS_INVALID);
         }
         if (patch == null) {
@@ -246,7 +307,29 @@ public class DemandServiceImpl implements DemandService {
         patch.setStatus(null);
         patch.setJoinedCount(null);
         patch.setRemindFlag(null);
+        patch.setRejectReason(null);
         demandMapper.updateById(patch);
+        // 驳回后修改：内容一改就自动重新进入待审核，旧驳回原因清空，避免"改了但仍显示被驳回"
+        if (before == DemandStatusEnum.REJECTED.getStatus()) {
+            MateDemandDO resubmit = new MateDemandDO();
+            resubmit.setDemandId(demandId);
+            resubmit.setStatus(DemandStatusEnum.AUDITING.getStatus());
+            resubmit.setRejectReason("");
+            demandMapper.updateById(resubmit);
+            // 台账是这次才补出来的（存量数据）就已是待审批，不用再走重提
+            if (!ensureAuditTask(demand)) {
+                auditService.resubmitByBiz(AuditBizTypeEnum.DEMAND.getType(), demandId);
+            }
+        }
+        // 审核中改内容：审批台的摘要要跟着变，否则管理员看到的是旧标题
+        if (before == DemandStatusEnum.AUDITING.getStatus()
+                || before == DemandStatusEnum.REJECTED.getStatus()) {
+            MateDemandDO fresh = demandMapper.selectById(demandId);
+            if (fresh != null) {
+                auditService.updateSummary(AuditBizTypeEnum.DEMAND.getType(), demandId,
+                        "需求：" + fresh.getTitle(), summaryOf(fresh));
+            }
+        }
     }
 
     @Override
@@ -264,7 +347,11 @@ public class DemandServiceImpl implements DemandService {
         MateDemandDO up = new MateDemandDO();
         up.setDemandId(demandId);
         up.setStatus(DemandStatusEnum.AUDITING.getStatus());
+        up.setRejectReason("");
         demandMapper.updateById(up);
+        if (!ensureAuditTask(demand)) {
+            auditService.resubmitByBiz(AuditBizTypeEnum.DEMAND.getType(), demandId);
+        }
     }
 
     @Override

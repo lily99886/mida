@@ -3,6 +3,7 @@ package cn.iocoder.yudao.module.mate.controller.admin.match;
 import cn.iocoder.yudao.framework.common.pojo.CommonResult;
 import cn.iocoder.yudao.framework.common.pojo.PageParam;
 import cn.iocoder.yudao.framework.common.pojo.PageResult;
+import cn.iocoder.yudao.framework.security.core.util.SecurityFrameworkUtils;
 import cn.iocoder.yudao.module.mate.dal.dataobject.match.MateDemandDO;
 import cn.iocoder.yudao.module.mate.dal.mysql.match.MateDemandMapper;
 import cn.iocoder.yudao.module.mate.service.match.DemandService;
@@ -12,6 +13,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.annotation.Resource;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
@@ -33,7 +35,8 @@ public class AdminDemandController {
     private DemandService demandService;
 
     @Schema(name = "AdminDemandReviewReqVO")
-    public record ReviewReqVO(@NotNull Long demandId, @NotNull Integer action) {}
+    public record ReviewReqVO(@NotNull Long demandId, @NotNull Integer action,
+                              @Size(max = 255) String reason) {}
 
     @GetMapping("/page")
     @Operation(summary = "需求审核队列")
@@ -44,10 +47,11 @@ public class AdminDemandController {
     }
 
     @PutMapping("/review")
-    @Operation(summary = "审核需求(通过/驳回)")
+    @Operation(summary = "审核需求(通过/驳回，驳回必填原因)")
     @PreAuthorize("@ss.hasPermission('mate:demand:review')")
     public CommonResult<Boolean> review(@Valid @RequestBody ReviewReqVO reqVO) {
-        demandService.reviewDemand(reqVO.demandId(), reqVO.action());
+        demandService.reviewDemand(reqVO.demandId(), reqVO.action(), reqVO.reason(),
+                SecurityFrameworkUtils.getLoginUserId(), "管理员");
         return success(true);
     }
 }

@@ -1086,13 +1086,14 @@ onBeforeUnmount(() => {
 
 .chat__input {
   position: fixed;
-  left: 50%;
-  right: auto;
+  /* 贴正文列：桌面端右移 232px 让开左侧导航，移动端自动退化为整宽 */
+  left: calc(var(--mida-shell-left) + var(--mida-nav-width));
+  right: var(--mida-shell-left);
   bottom: 0;
-  transform: translateX(-50%);
-  width: 100%;
-  max-width: var(--mida-shell-width);
-  margin: 0 auto;
+  width: auto;
+  max-width: none;
+  transform: none;
+  margin: 0;
   display: flex;
   align-items: flex-end;
   gap: 8px;
@@ -1124,13 +1125,10 @@ onBeforeUnmount(() => {
   color: var(--mida-text);
 }
 
-/* 桌面端：输入条跟正文一样让出左侧 232px 导航，贴在功能栏右侧；
-   移动端维持原来的全宽底部输入栏 */
+/* 桌面端：只加圆角和阴影，位置已由 --mida-nav-width 统一让开左侧导航，
+   这里不要再写 left/width 覆盖，否则窄窗口下会重新叠到功能栏上 */
 @media (min-width: 1024px) {
   .chat__input {
-    left: calc(50% + 116px);
-    width: calc(100% - 232px);
-    max-width: calc(var(--mida-shell-width) - 232px);
     border-radius: 14px 14px 0 0;
     box-shadow: 0 -8px 24px rgba(31, 35, 41, 0.06);
   }

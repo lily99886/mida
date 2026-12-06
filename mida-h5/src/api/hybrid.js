@@ -450,7 +450,9 @@ function adaptMateResponse(response) {
       hasMore
     }
   } else if (/^\/demands\/[^/]+$/.test(path) && method === 'GET') {
-    body.data = { demand: normalizeDemand(data), signupStatus: null }
+    // 后端返回 { demand, signupStatus }；老版本/异常时兼容裸需求对象
+    const payload = data && data.demand ? data : { demand: data, signupStatus: null }
+    body.data = { demand: normalizeDemand(payload.demand), signupStatus: payload.signupStatus ?? null }
   } else if (path === '/demands' && method === 'POST') {
     body.data = { demandId: String(data), status: 1 }
   } else if (/^\/demands\/[^/]+\/signups$/.test(path) && method === 'GET') {
@@ -481,8 +483,9 @@ function adaptV1Response(response) {
   if (type === 'demand-list' && data) {
     body.data = { ...data, list: Array.isArray(data.list) ? data.list.map(normalizeDemand) : [] }
   } else if (type === 'demand-detail' && data) {
-    // 后端 GET /demands/{id} 只返回需求本体，报名状态由 /progress 单独取
-    body.data = { demand: normalizeDemand(data), signupStatus: null }
+    // { demand, signupStatus }：报名状态跟着详情一起回，前端不必再拉报名列表（非参与者会 1004）
+    const payload = data.demand ? data : { demand: data, signupStatus: null }
+    body.data = { demand: normalizeDemand(payload.demand), signupStatus: payload.signupStatus ?? null }
   } else if (type === 'demand-create') {
     body.data = { demandId: String(data), status: 1 }
   } else if (type === 'demand-signups') {

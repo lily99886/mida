@@ -1,10 +1,27 @@
 <template>
   <div class="page demand-detail">
     <van-nav-bar title="需求详情" left-arrow fixed placeholder @click-left="router.back()">
-      <template v-if="!auditing && !closed" #right>
+      <template v-if="!auditing && !closed && !rejected" #right>
         <van-icon name="share-o" size="20" @click="onShare" />
       </template>
     </van-nav-bar>
+
+    <!-- 审核状态条：审核中/被驳回时只有发起者能看到这条需求，必须让他知道为什么、下一步做什么 -->
+    <div v-if="demand && isOwner && (auditing || rejected)" class="audit-banner" :class="{ 'audit-banner--reject': rejected }">
+      <van-icon :name="auditing ? 'clock-o' : 'warning-o'" class="audit-banner__icon" />
+      <div class="audit-banner__text">
+        <template v-if="auditing">
+          <strong>审核中，等待管理员审核</strong>
+          <p>通过后需求才会出现在广场并对外展示；审核期间只有你自己能看到。</p>
+        </template>
+        <template v-else>
+          <strong>审核未通过</strong>
+          <p>驳回原因：{{ demand.rejectReason || '未填写原因' }}</p>
+          <p class="muted">按原因修改后会重新提交审核，通过后自动进入广场。</p>
+        </template>
+      </div>
+      <van-button v-if="rejected" size="mini" type="primary" round plain @click="goEdit">修改重提</van-button>
+    </div>
 
     <div class="section">
       <StateView :loading="loading" :error="error" :empty="!loading && !error && !demand" empty-text="需求不存在或已下架" @retry="load">
@@ -126,7 +143,8 @@
           {{ primaryActionText }}
         </van-button>
         <template v-else>
-          <van-button v-if="auditing" type="primary" round plain disabled>等待审核</van-button>
+          <van-button v-if="auditing" type="primary" round plain disabled>等待管理员审核</van-button>
+          <van-button v-else-if="rejected" type="primary" round plain @click="goEdit">修改后重新提交</van-button>
           <van-button v-else-if="closed" type="primary" round plain disabled>需求已关闭</van-button>
           <van-button v-else type="primary" round plain @click="goChat">进入群聊</van-button>
           <van-button
@@ -194,14 +212,14 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showDialog, showSuccessToast, showToast } from 'vant'
 import CursorList from '@/components/CursorList.vue'
 import StateView from '@/components/StateView.vue'
 import ReportPopup from '@/components/ReportPopup.vue'
 import ShareToFriendPopup from '@/components/ShareToFriendPopup.vue'
-import { auditSignup, deleteDemand, formDemand, getDemand, getDemandProgress, listSignups, pickMySignupStatus, quitDemand, signupDemand } from '@/api/demand'
+import { auditSignup, deleteDemand, formDemand, getDemand, getDemandProgress, listSignups, quitDemand, signupDemand } from '@/api/demand'
 import { getUserCard } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
 import {
@@ -237,9 +255,9 @@ const deleting = ref(false)
 
 const isOwner = computed(() => String(demand.value?.publisherId || '') === String(userStore.userId || ''))
 
-// 只有审核中(1)/招募中(2)能改；成团后改条件会影响已报名的人
+// 只有审核中(1)/已驳回(7)/招募中(2)能改；成团后改条件会影响已报名的人
 const canEdit = computed(
-  () => isOwner.value && [1, 2].includes(Number(demand.value?.status))
+  () => isOwner.value && [1, 2, 7].includes(Number(demand.value?.status))
 )
 const progressPercent = computed(() => Number(progress.value.percent || 0))
 const expiryHint = computed(() => {
@@ -282,13 +300,17 @@ const remainSeats = computed(() => {
 })
 const canForm = computed(() => Number(demand.value?.status) === 2 && remainSeats.value > 0)
 const auditing = computed(() => Number(demand.value?.status) === 1)
+const rejected = computed(() => Number(demand.value?.status) === 7)
 const closed = computed(() => Number(demand.value?.status) === 6)
-const recruitClosed = computed(() => [3, 4, 5, 6].includes(Number(demand.value?.status)))
-const actionDisabled = computed(() => auditing.value || recruitClosed.value || Number(signupStatus.value) === 0)
+const recruitClosed = computed(() => [3, 4, 5, 6, 7].includes(Number(demand.value?.status)))
+const actionDisabled = computed(
+  () => auditing.value || rejected.value || recruitClosed.value || Number(signupStatus.value) === 0
+)
 const primaryActionText = computed(() => {
   if (auditing.value) return '审核中'
   if (recruitClosed.value) return '报名已截止'
-  if (Number(signupStatus.value) === 0) return '审核中'
+  // 这里是"我的报名"在等发起者审核，不是需求本身在审核，文案要区分开
+  if (Number(signupStatus.value) === 0) return '报名审核中'
   if (Number(signupStatus.value) === 1) return '退出需求'
   return '报名参加'
 })
@@ -307,8 +329,15 @@ async function load() {
   try {
     const data = await getDemand(demandId)
     demand.value = data?.demand || null
+    // 报名状态由详情接口一并返回，不再拉报名列表反查（非参与者拉列表会 1004 弹「无权访问该资源」）
     signupStatus.value = data?.signupStatus ?? null
-    await Promise.all([loadPublisher(), loadProgress(), loadMySignup()])
+    await Promise.all([loadPublisher(), loadProgress()])
+    // 审核中每隔一段时间自动拉一次：管理员在后台通过后，用户端不刷新也能看到状态变化
+    if (auditing.value) {
+      startAuditPolling()
+    } else {
+      stopAuditPolling()
+    }
   } catch (e) {
     error.value = e
   } finally {
@@ -316,20 +345,56 @@ async function load() {
   }
 }
 
-/**
- * 后端 GET /demands/{id} 只返回需求本体，"我报没报名"要单独查。
- * 不查的话报名成功后页面仍旧显示「报名参加」，用户会以为没提交上。
- * 非发起者且没报过名时接口回 1004，这里视为"没报名"，不打扰用户。
- */
-async function loadMySignup() {
-  try {
-    const data = await listSignups(demandId, { size: 50 })
-    const rows = Array.isArray(data?.list) ? data.list : []
-    signupStatus.value = pickMySignupStatus(rows, userStore.userId)
-  } catch (e) {
-    signupStatus.value = null
+let pollTimer = null
+
+function stopAuditPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer)
+    pollTimer = null
   }
 }
+
+/** 审核中自动跟进：状态从 1 变成 2/7 时立刻提示，并把详情、进度一起刷新 */
+function startAuditPolling() {
+  stopAuditPolling()
+  pollTimer = setInterval(async () => {
+    if (document.hidden) return
+    try {
+      const data = await getDemand(demandId)
+      const next = data?.demand
+      if (!next) return
+      const before = Number(demand.value?.status)
+      const after = Number(next.status)
+      demand.value = next
+      signupStatus.value = data?.signupStatus ?? null
+      if (before !== after) {
+        stopAuditPolling()
+        if (after === 2) showSuccessToast('审核已通过，需求已在广场展示')
+        if (after === 7) showToast('需求被驳回，请按原因修改后重新提交')
+        await Promise.all([loadPublisher(), loadProgress()])
+      }
+    } catch (e) {
+      // 轮询失败静默处理，不打断用户阅读
+    }
+  }, 15000)
+}
+
+function onVisible() {
+  if (!document.hidden && auditing.value) load()
+}
+
+onMounted(() => {
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisible)
+  }
+})
+
+onUnmounted(() => {
+  stopAuditPolling()
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', onVisible)
+  }
+})
 
 async function loadProgress() {
   try {
@@ -485,6 +550,56 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+/* 审核状态条：贴在导航下面，发起者一眼能看到"审核中/被驳回"以及原因 */
+.audit-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 10px 16px 0;
+  padding: 12px 14px;
+  border: 1px solid #ffd8bf;
+  border-radius: 12px;
+  background: #fff8f2;
+}
+
+.audit-banner--reject {
+  border-color: #ffccc7;
+  background: #fff2f0;
+}
+
+.audit-banner__icon {
+  margin-top: 2px;
+  font-size: 18px;
+  color: #ff7d00;
+}
+
+.audit-banner--reject .audit-banner__icon {
+  color: #f53f3f;
+}
+
+.audit-banner__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.audit-banner__text strong {
+  display: block;
+  font-size: 13px;
+  color: #873800;
+}
+
+.audit-banner--reject .audit-banner__text strong {
+  color: #a8071a;
+}
+
+.audit-banner__text p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #4e5969;
+  word-break: break-word;
+}
+
 .detail__head {
   display: flex;
   align-items: flex-start;

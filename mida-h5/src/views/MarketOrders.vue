@@ -90,6 +90,9 @@
                       查看进度
                     </van-button>
                     <span v-if="Number(item.status) === 2" class="muted">等卖家发货</span>
+                    <span v-else-if="item.rawStatus === 5" class="muted">
+                      {{ Number(item.deliveryType) === 2 ? '卖家已面交，待确认收货' : '卖家已发货，待确认收货' }}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -339,7 +342,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { showConfirmDialog, showSuccessToast, showToast } from 'vant'
 import CursorList from '@/components/CursorList.vue'
@@ -429,7 +432,61 @@ async function loadToShipCount() {
 
 onMounted(() => {
   loadToShipCount()
+  startOrderSync()
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisible)
+  }
 })
+
+onUnmounted(() => {
+  stopOrderSync()
+  if (typeof document !== 'undefined') {
+    document.removeEventListener('visibilitychange', onVisible)
+  }
+})
+
+/**
+ * 交易状态同步：卖家在另一台设备点"已发货"后，买家停留在本页也应看到"待收货"，
+ * 不需要手动下拉刷新。这里只做"就地合并状态"，不重置列表，避免打断阅读/翻页。
+ */
+let syncTimer = null
+
+function stopOrderSync() {
+  if (syncTimer) {
+    clearInterval(syncTimer)
+    syncTimer = null
+  }
+}
+
+function startOrderSync() {
+  stopOrderSync()
+  syncTimer = setInterval(syncOrders, 15000)
+}
+
+async function syncOrders() {
+  if (document.hidden) return
+  if (!['buy', 'sell'].includes(tab.value)) return
+  const role = tab.value === 'buy' ? 'buyer' : 'seller'
+  const status = tab.value === 'sell' ? sellFilter.value : undefined
+  try {
+    const page = await listSecondhandOrders({ size: 20, role, status })
+    const fresh = new Map((page?.list || []).map((order) => [order.orderNo, order]))
+    const listRef = tab.value === 'buy' ? buyRef : sellRef
+    listRef.value?.patchItem?.(
+      (item) => fresh.has(item.orderNo) && fresh.get(item.orderNo).rawStatus !== item.rawStatus,
+      (item) => fresh.get(item.orderNo)
+    )
+  } catch (e) {
+    // 后台同步失败静默，用户手动下拉仍可刷新
+  }
+  loadToShipCount()
+}
+
+function onVisible() {
+  if (document.hidden) return
+  refreshCurrent()
+  loadToShipCount()
+}
 
 function statusText(status) {
   return enumLabel(SECONDHAND_ORDER_STATUS, Number(status), '—')

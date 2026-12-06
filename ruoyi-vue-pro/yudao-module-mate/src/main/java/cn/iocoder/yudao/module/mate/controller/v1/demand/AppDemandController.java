@@ -55,6 +55,12 @@ public class AppDemandController {
     public record ProgressRespVO(Long demandId, Integer status, Integer needCount, Integer joinedCount,
                                  Integer lack, Integer percent, LocalDateTime startTime) {}
 
+    /**
+     * 详情带上"我的报名状态"：以前前端为了反查报名状态去拉报名列表，
+     * 没报过名的人会拿到 1004，页面就莫名弹「无权访问该资源」。
+     */
+    public record DemandDetailVO(MateDemandDO demand, Integer signupStatus) {}
+
     @PostMapping
     @Operation(summary = "发布需求单")
     @RequireAuthLevel(2)
@@ -126,10 +132,12 @@ public class AppDemandController {
     }
 
     @GetMapping("/{id}")
-    @Operation(summary = "需求详情")
-    public CommonResult<MateDemandDO> get(@PathVariable("id") Long id) {
-        // 审核中/已关闭的需求只对发起者可见，其他人按"不存在"处理，避免泄露待审内容
-        return success(demandService.getDemandForViewer(id, SecurityFrameworkUtils.getLoginUserId()));
+    @Operation(summary = "需求详情（含我的报名状态）")
+    public CommonResult<DemandDetailVO> get(@PathVariable("id") Long id) {
+        Long userId = SecurityFrameworkUtils.getLoginUserId();
+        // 审核中/已驳回/已关闭的需求只对发起者可见，其他人按"不存在"处理，避免泄露待审内容
+        MateDemandDO demand = demandService.getDemandForViewer(id, userId);
+        return success(new DemandDetailVO(demand, demandService.mySignupStatus(id, userId)));
     }
 
     @PostMapping("/{id}/signups")

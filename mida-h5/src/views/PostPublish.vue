@@ -245,12 +245,12 @@ function removeImage(index) {
 
 .bottom-bar {
   position: fixed;
-  left: 50%;
-  right: auto;
-  transform: translateX(-50%);
+  left: calc(var(--mida-shell-left) + var(--mida-nav-width));
+  right: var(--mida-shell-left);
   bottom: 0;
-  width: 100%;
-  max-width: var(--mida-shell-width);
+  width: auto;
+  max-width: none;
+  transform: none;
   z-index: 10;
 }
 </style>

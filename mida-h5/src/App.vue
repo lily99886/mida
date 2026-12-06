@@ -8,7 +8,9 @@
     <!-- 登录这类公开落地页（meta.bare）不挂左侧导航，整页只有一个登录框 -->
     <AppSidebar v-if="!bareLayout" />
     <div class="app-shell__main">
-      <router-view />
+      <!-- 以 path 作为 key：/demand/A → /demand/B 这种同组件不同参数时强制重建，
+           否则页面会把 A 的内容留在屏幕上（详情的 id 是 setup 时读一次，不会跟着路由变） -->
+      <router-view :key="$route.path" />
     </div>
   </div>
 </template>

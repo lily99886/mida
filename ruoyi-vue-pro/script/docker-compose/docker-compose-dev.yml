@@ -141,6 +141,30 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: ../../sql/mate/M14__risk_disposition.sql
+        target: /docker-entrypoint-initdb.d/17-M14__risk_disposition.sql
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../../sql/mate/M15__audit_task.sql
+        target: /docker-entrypoint-initdb.d/18-M15__audit_task.sql
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../../sql/mate/M16__goods_order_logistics.sql
+        target: /docker-entrypoint-initdb.d/19-M16__goods_order_logistics.sql
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ../../sql/mate/M17__demand_audit_reason.sql
+        target: /docker-entrypoint-initdb.d/20-M17__demand_audit_reason.sql
+        read_only: true
+        bind:
+          create_host_path: false
     healthcheck:
       # 初始化期间 MySQL 先用临时实例，不监听 TCP；能连通 127.0.0.1 即表示初始化完成
       test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root --silent"]

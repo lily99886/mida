@@ -563,13 +563,14 @@ onMounted(load)
 
 .post-detail__bar {
   position: fixed;
-  left: 50%;
-  right: auto;
-  transform: translateX(-50%);
+  /* 对齐正文列：桌面端让出左侧 232px 导航，输入框不会钻到功能栏下面 */
+  left: calc(var(--mida-shell-left) + var(--mida-nav-width));
+  right: var(--mida-shell-left);
+  width: auto;
+  max-width: none;
+  transform: none;
   bottom: 0;
   z-index: 12;
-  width: 100%;
-  max-width: var(--mida-shell-width);
   display: flex;
   flex-direction: column;
   align-items: stretch;

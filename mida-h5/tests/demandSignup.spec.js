@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { pickMySignupStatus } from '@/api/demand'
+import { DEMAND_STATUS, DEMAND_STATUS_COLOR } from '@/constants/enums'
 
 /**
  * 需求详情页"我报没报名"完全靠这个函数判定：
@@ -30,5 +31,12 @@ describe('需求详情：我的报名状态', () => {
   it('列表缺字段或不是数组时不报错', () => {
     expect(pickMySignupStatus(null, '1')).toBeNull()
     expect(pickMySignupStatus([{ signupId: 3 }], '1')).toBeNull()
+  })
+})
+
+describe('需求审核状态', () => {
+  it('已驳回(7) 有独立文案与颜色，不能落到"—"', () => {
+    expect(DEMAND_STATUS[7]).toBe('已驳回')
+    expect(DEMAND_STATUS_COLOR[7]).toBe('#f53f3f')
   })
 })

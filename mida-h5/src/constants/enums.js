@@ -12,7 +12,8 @@ export const DEMAND_STATUS = {
   3: '已成团',
   4: '进行中',
   5: '已结束',
-  6: '已关闭'
+  6: '已关闭',
+  7: '已驳回'
 }
 
 export const DEMAND_STATUS_COLOR = {
@@ -21,7 +22,8 @@ export const DEMAND_STATUS_COLOR = {
   3: '#165dff',
   4: '#722ed1',
   5: '#86909c',
-  6: '#86909c'
+  6: '#86909c',
+  7: '#f53f3f'
 }
 
 export const SIGNUP_STATUS = {

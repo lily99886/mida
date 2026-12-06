@@ -93,7 +93,7 @@ paths:
   "/admin-api/mate/demand/review":
     put:
       tags: ["AdminDemandController"]
-      summary: "审核需求(通过/驳回)"
+      summary: "审核需求(通过/驳回，驳回必填原因)"
       operationId: "AdminDemandController_PUT_admin-api_mate_demand_review"
       x-module: "M0"
       x-auth: "bearer"
@@ -106,7 +106,7 @@ paths:
               type: object
       responses:
         '200':
-          description: "审核需求(通过/驳回)"
+          description: "审核需求(通过/驳回，驳回必填原因)"
           content:
             application/json:
               schema:
@@ -955,7 +955,7 @@ paths:
                 $ref: '#/components/schemas/ApiResponse'
     get:
       tags: ["M2 搭子匹配"]
-      summary: "需求详情"
+      summary: "需求详情（含我的报名状态）"
       operationId: "AppDemandController_GET_api_v1_demands_id"
       x-module: "M2"
       x-auth: "bearer"
@@ -968,7 +968,7 @@ paths:
             type: string
       responses:
         '200':
-          description: "需求详情"
+          description: "需求详情（含我的报名状态）"
           content:
             application/json:
               schema:
