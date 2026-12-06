@@ -365,7 +365,18 @@ export function adaptHybridRequest(config) {
     if (path === '/goods-orders' && method === 'GET') {
       const nextParams = { role: Number(params.role) === 2 ? 2 : 1, size: Number(params.size || 10) }
       if (params.cursor) nextParams.cursor = params.cursor
+      // 待发货/待收货筛选交给后端，前端只负责展示
+      if (params.status !== undefined && params.status !== null && params.status !== '') {
+        nextParams.status = Number(params.status)
+      }
       return useV1(config, '/goods-orders', path, 'plain', nextParams)
+    }
+    // 物流进度 / 待发货数量：必须走后端真实接口，否则会落到 Mock 的空数组
+    if (/^\/goods-orders\/[^/]+\/tracks$/.test(path) && method === 'GET') {
+      return useV1(config, path, path, 'plain')
+    }
+    if (path === '/goods-orders/to-ship/count' && method === 'GET') {
+      return useV1(config, path, path, 'plain')
     }
     if (/^\/goods\/[^/]+$/.test(path) && method === 'GET') {
       return useV1(config, path, path, 'plain')

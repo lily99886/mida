@@ -1297,6 +1297,21 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ApiResponse'
+  "/api/v1/goods-orders/to-ship/count":
+    get:
+      tags: ["M7 二手"]
+      summary: "卖家待发货订单数（消息入口/列表红点）"
+      operationId: "AppGoodsOrderController_GET_api_v1_goods-orders_to-ship_count"
+      x-module: "M7"
+      x-auth: "level2"
+      x-idempotent: false
+      responses:
+        '200':
+          description: "卖家待发货订单数（消息入口/列表红点）"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
   "/api/v1/goods-orders/{id}/confirm":
     patch:
       tags: ["M7 二手"]
@@ -1423,7 +1438,7 @@ paths:
   "/api/v1/goods-orders/{no}/shipping":
     post:
       tags: ["M7 二手"]
-      summary: "卖家发货/当面交付（仅已支付订单）"
+      summary: "卖家发货（快递需物流公司+运单号，面交不需要）"
       operationId: "AppGoodsOrderController_POST_api_v1_goods-orders_no_shipping"
       x-module: "M7"
       x-auth: "level2"
@@ -1449,7 +1464,28 @@ paths:
               type: object
       responses:
         '200':
-          description: "卖家发货/当面交付（仅已支付订单）"
+          description: "卖家发货（快递需物流公司+运单号，面交不需要）"
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponse'
+  "/api/v1/goods-orders/{no}/tracks":
+    get:
+      tags: ["M7 二手"]
+      summary: "物流/交易进度（仅买卖双方可见）"
+      operationId: "AppGoodsOrderController_GET_api_v1_goods-orders_no_tracks"
+      x-module: "M7"
+      x-auth: "level2"
+      x-idempotent: false
+      parameters:
+        - name: no
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: "物流/交易进度（仅买卖双方可见）"
           content:
             application/json:
               schema:

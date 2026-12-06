@@ -43,6 +43,23 @@ describe('混合模式后端路径映射', () => {
     }
   })
 
+  it('订单物流进度与待发货数量走真后端，落 Mock 会得到空数据', () => {
+    for (const url of ['/goods-orders/G009DDAC80B7595F5BCE1715A/tracks', '/goods-orders/to-ship/count']) {
+      const cfg = config(url, 'get')
+      expect(adaptHybridRequest(cfg), url).toBe(true)
+      expect(cfg.url).toBe(url)
+      expect(cfg.baseURL).toBe('/api/v1')
+    }
+  })
+
+  it('订单列表把 status 一并带过去，卖家「待发货」筛选才不会被分页吃掉', () => {
+    const cfg = config('/goods-orders', 'get')
+    cfg.params = { role: 2, size: 10, status: 1 }
+    expect(adaptHybridRequest(cfg)).toBe(true)
+    expect(cfg.params.status).toBe(1)
+    expect(cfg.params.role).toBe(2)
+  })
+
   it('我的举报与我的申请走真后端，落 Mock 会看不到驳回原因', () => {
     for (const [url, method] of [
       ['/reports/mine', 'get'],

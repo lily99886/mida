@@ -44,8 +44,17 @@ public interface GoodsService {
     /** 支付成功后由支付中心回调：待支付 → 已支付待交付 */
     OrderResult payOrder(Long userId, String orderNo, String payNo);
 
-    /** 卖家发货/当面交付 */
+    /** 卖家发货/当面交付（旧签名：不填物流信息，按面交处理） */
     Integer ship(Long sellerId, String orderNo);
+
+    /**
+     * 卖家提交发货：快递必须给物流公司与运单号，面交不需要。
+     * 成功即写 goods_order 物流字段 + 两条轨迹（已发货/已交付），并给对方发消息。
+     */
+    Integer ship(Long sellerId, String orderNo, ShipCmd cmd);
+
+    /** 物流进度（仅买卖双方可见）；没有轨迹的历史订单按已支付时间补一条「待发货」 */
+    List<TrackItem> listTracks(Long userId, String orderNo);
 
     /** 买家确认收货：商品置为已完成 */
     Integer receipt(Long buyerId, String orderNo);
@@ -56,7 +65,10 @@ public interface GoodsService {
     /** 定时任务：关闭超时未支付订单，返回关闭条数 */
     int closeTimeoutOrders();
 
-    CursorPage<OrderItem> myOrders(Long userId, Integer role, String cursor, int size);
+    CursorPage<OrderItem> myOrders(Long userId, Integer role, Integer status, String cursor, int size);
+
+    /** 待发货订单数（卖家「我卖出的」红点） */
+    Long countToShip(Long sellerId);
 
     /** 订单详情（按主键），仅买卖双方可见 */
     OrderItem getOrder(Long userId, Long orderId);
@@ -84,8 +96,17 @@ public interface GoodsService {
     record OrderResult(String orderNo, Integer status, BigDecimal amount, LocalDateTime payDeadline) {
     }
 
-    record OrderItem(Long orderId, String orderNo, Long goodsId, Long buyerId, Long sellerId,
-                     BigDecimal amount, Integer status, LocalDateTime payDeadline,
-                     LocalDateTime paidAt, LocalDateTime createTime) {
+    record OrderItem(Long orderId, String orderNo, Long goodsId, String itemTitle, String itemCover,
+                     Long buyerId, String buyerName, Long sellerId, String sellerName,
+                     BigDecimal amount, Integer status, Integer deliveryType, String deliveryTypeText,
+                     String shipCompany, String trackingNo, LocalDateTime payDeadline, LocalDateTime paidAt,
+                     LocalDateTime shippedAt, LocalDateTime receivedAt, LocalDateTime createTime) {
+    }
+
+    /** 发货入参：deliveryType=1 快递（company+trackingNo 必填）/ 2 面交 */
+    record ShipCmd(Integer deliveryType, String shipCompany, String trackingNo) {
+    }
+
+    record TrackItem(Integer node, String title, String content, LocalDateTime happenTime) {
     }
 }

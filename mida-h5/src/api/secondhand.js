@@ -7,6 +7,10 @@ import { get, patch, post, put } from './request'
 const ITEM_STATUS = { 0: 1, 1: 2, 2: 2, 3: 3 }
 const ORDER_STATUS = { 0: 1, 1: 2, 5: 3, 2: 4, 3: 5, 4: 5 }
 
+// 页面状态 → 后端状态：1待付款0、2待发货1、3待收货5、4已完成2；
+// 5已取消在后端是 3已取消 / 4已超时两码，交回前端过滤
+const UI_TO_BACKEND_ORDER_STATUS = { 1: 0, 2: 1, 3: 5, 4: 2 }
+
 function pad(value) {
   return String(value).padStart(2, '0')
 }
@@ -56,11 +60,23 @@ function normalizeOrder(order) {
     itemId: String(order.goodsId),
     goodsId: String(order.goodsId),
     itemTitle: order.itemTitle || `闲置 #${order.goodsId}`,
+    itemCover: order.itemCover || '',
     buyerId: String(order.buyerId || ''),
+    buyerName: order.buyerName || '',
     sellerId: String(order.sellerId || ''),
+    sellerName: order.sellerName || '',
     amount: Number(order.amount || 0),
     status: ORDER_STATUS[Number(order.status)] ?? 1,
     rawStatus: Number(order.status),
+    // 发货信息：1快递 2面交；未发货时后端全为 null
+    deliveryType: order.deliveryType === null || order.deliveryType === undefined
+      ? null
+      : Number(order.deliveryType),
+    deliveryTypeText: order.deliveryTypeText || '',
+    shipCompany: order.shipCompany || '',
+    trackingNo: order.trackingNo || '',
+    shippedAt: toDateTime(order.shippedAt),
+    receivedAt: toDateTime(order.receivedAt),
     payDeadline: order.payDeadline || '',
     paidAt: toDateTime(order.paidAt),
     createdAt: toDateTime(order.createTime)
@@ -190,11 +206,14 @@ export function createSecondhandOrder(payload) {
 }
 
 export function listSecondhandOrders({ cursor, size = 10, role = 'buyer', status } = {}) {
+  const backendStatus = UI_TO_BACKEND_ORDER_STATUS[Number(status)]
   return get('/goods-orders', {
     cursor: cursor || undefined,
     size,
     // 后端：role=1 买入 / role=2 卖出
-    role: role === 'seller' ? 2 : 1
+    role: role === 'seller' ? 2 : 1,
+    // 状态筛选交给后端，否则先分页再前端过滤会把整页筛空
+    status: backendStatus === undefined ? undefined : backendStatus
   }).then((page) => {
     const list = (page?.list || []).map(normalizeOrder)
     const filtered = status ? list.filter((o) => Number(o.status) === Number(status)) : list
@@ -211,11 +230,31 @@ export function paySecondhandOrder(orderNo, payPassword) {
   )
 }
 
-export function shipSecondhandOrder(orderNo) {
-  return post(`/goods-orders/${orderNo}/shipping`, {}, {
+/**
+ * 卖家发货。快递必须给物流公司+运单号，面交不用；
+ * 成功后后端写物流字段并给买家发消息，重复提交同一单号按幂等处理。
+ */
+export function shipSecondhandOrder(orderNo, payload = {}) {
+  const body = {
+    deliveryType: Number(payload.deliveryType) === 2 ? 2 : 1,
+    shipCompany: payload.shipCompany || '',
+    trackingNo: payload.trackingNo || ''
+  }
+  return post(`/goods-orders/${orderNo}/shipping`, body, {
     idempotent: true,
-    idempotencySignature: `secondhand-ship ${orderNo}`
+    // 幂等键带上运单号：同一单补第二次不同单号时不会被当成重复点击吞掉
+    idempotencySignature: `secondhand-ship ${orderNo} ${body.deliveryType} ${body.trackingNo}`
   })
+}
+
+/** 物流/交易进度：返回节点数组（10待发货 20已发货 30运输中 40已签收 50交易完成 60已取消） */
+export function getSecondhandOrderTracks(orderNo) {
+  return get(`/goods-orders/${orderNo}/tracks`).then((rows) => (Array.isArray(rows) ? rows : []))
+}
+
+/** 卖家待发货数量，用于「我卖出的」页签红点 */
+export function getSecondhandToShipCount() {
+  return get('/goods-orders/to-ship/count').then((data) => Number(data?.count || 0))
 }
 
 export function confirmSecondhandOrder(orderNo) {

@@ -49,9 +49,27 @@ public class AppGoodsOrderController {
     public record CancelReqVO(@Size(max = 64) String reason) {
     }
 
-    public record OrderVO(Long orderId, String orderNo, Long goodsId, Long buyerId, Long sellerId,
-                          BigDecimal amount, Integer status, LocalDateTime payDeadline,
-                          LocalDateTime paidAt, LocalDateTime createTime) {
+    /** 发货入参：deliveryType=1 快递（company/trackingNo 必填）/ 2 面交（不需要单号） */
+    @Schema(name = "GoodsOrderShipReqVO")
+    public record ShipReqVO(Integer deliveryType,
+                            @Size(max = 32) String shipCompany,
+                            @Size(max = 64) String trackingNo) {
+    }
+
+    public record TrackVO(Integer node, String title, String content, LocalDateTime happenTime) {
+    }
+
+    public record ToShipRespVO(Long count) {
+    }
+
+    /** 列表/详情统一结构：把商品标题、双方昵称、发货信息一并带出，前端不必再多请求一次 */
+    @Schema(name = "GoodsOrderVO")
+    public record OrderVO(Long orderId, String orderNo, Long goodsId, String itemTitle, String itemCover,
+                          Long buyerId, String buyerName, Long sellerId, String sellerName,
+                          BigDecimal amount, Integer status, Integer deliveryType, String deliveryTypeText,
+                          String shipCompany, String trackingNo, LocalDateTime payDeadline,
+                          LocalDateTime paidAt, LocalDateTime shippedAt, LocalDateTime receivedAt,
+                          LocalDateTime createTime) {
     }
 
     @PatchMapping("/{id}/confirm")
@@ -73,11 +91,31 @@ public class AppGoodsOrderController {
     }
 
     @PostMapping("/{no}/shipping")
-    @Operation(summary = "卖家发货/当面交付（仅已支付订单）")
+    @Operation(summary = "卖家发货（快递需物流公司+运单号，面交不需要）")
     @RequireAuthLevel(2)
     public CommonResult<ConfirmRespVO> shipping(@RequestHeader("Idempotency-Key") String idempotencyKey,
-                                                @PathVariable("no") String orderNo) {
-        return success(new ConfirmRespVO(goodsService.ship(getLoginUserId(), orderNo)));
+                                                @PathVariable("no") String orderNo,
+                                                @RequestBody(required = false) ShipReqVO reqVO) {
+        GoodsService.ShipCmd cmd = reqVO == null ? null
+                : new GoodsService.ShipCmd(reqVO.deliveryType(), reqVO.shipCompany(), reqVO.trackingNo());
+        return success(new ConfirmRespVO(goodsService.ship(getLoginUserId(), orderNo, cmd)));
+    }
+
+    @GetMapping("/{no}/tracks")
+    @Operation(summary = "物流/交易进度（仅买卖双方可见）")
+    @RequireAuthLevel(2)
+    public CommonResult<List<TrackVO>> tracks(@PathVariable("no") String orderNo) {
+        List<TrackVO> list = goodsService.listTracks(getLoginUserId(), orderNo).stream()
+                .map(t -> new TrackVO(t.node(), t.title(), t.content(), t.happenTime()))
+                .toList();
+        return success(list);
+    }
+
+    @GetMapping("/to-ship/count")
+    @Operation(summary = "卖家待发货订单数（消息入口/列表红点）")
+    @RequireAuthLevel(2)
+    public CommonResult<ToShipRespVO> toShipCount() {
+        return success(new ToShipRespVO(goodsService.countToShip(getLoginUserId())));
     }
 
     @PostMapping("/{no}/cancellation")
@@ -94,14 +132,11 @@ public class AppGoodsOrderController {
     @Operation(summary = "我的二手订单（role=1 买入 / 2 卖出）")
     @RequireAuthLevel(2)
     public CommonResult<CursorResult<OrderVO>> myOrders(@RequestParam(required = false) Integer role,
-                                                        @RequestParam(required = false) String status,
+                                                        @RequestParam(required = false) Integer status,
                                                         @RequestParam(required = false) String cursor,
                                                         @RequestParam(required = false, defaultValue = "20") Integer size) {
-        CursorPage<GoodsService.OrderItem> page = goodsService.myOrders(getLoginUserId(), role, cursor, size);
-        List<OrderVO> list = page.list().stream()
-                .map(o -> new OrderVO(o.orderId(), o.orderNo(), o.goodsId(), o.buyerId(), o.sellerId(),
-                        o.amount(), o.status(), o.payDeadline(), o.paidAt(), o.createTime()))
-                .toList();
+        CursorPage<GoodsService.OrderItem> page = goodsService.myOrders(getLoginUserId(), role, status, cursor, size);
+        List<OrderVO> list = page.list().stream().map(AppGoodsOrderController::toVO).toList();
         return success(new CursorResult<>(list, page.nextCursor(), page.hasMore()));
     }
 
@@ -109,8 +144,13 @@ public class AppGoodsOrderController {
     @Operation(summary = "二手订单详情")
     @RequireAuthLevel(2)
     public CommonResult<OrderVO> get(@PathVariable("no") String orderNo) {
-        GoodsService.OrderItem o = goodsService.getOrderByNo(getLoginUserId(), orderNo);
-        return success(new OrderVO(o.orderId(), o.orderNo(), o.goodsId(), o.buyerId(), o.sellerId(),
-                o.amount(), o.status(), o.payDeadline(), o.paidAt(), o.createTime()));
+        return success(toVO(goodsService.getOrderByNo(getLoginUserId(), orderNo)));
+    }
+
+    private static OrderVO toVO(GoodsService.OrderItem o) {
+        return new OrderVO(o.orderId(), o.orderNo(), o.goodsId(), o.itemTitle(), o.itemCover(),
+                o.buyerId(), o.buyerName(), o.sellerId(), o.sellerName(), o.amount(), o.status(),
+                o.deliveryType(), o.deliveryTypeText(), o.shipCompany(), o.trackingNo(),
+                o.payDeadline(), o.paidAt(), o.shippedAt(), o.receivedAt(), o.createTime());
     }
 }

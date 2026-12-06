@@ -3,8 +3,12 @@ package cn.iocoder.yudao.module.mate.service.goods;
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
 import cn.iocoder.yudao.module.mate.dal.dataobject.goods.GoodsItemDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.goods.GoodsOrderDO;
+import cn.iocoder.yudao.module.mate.dal.dataobject.goods.GoodsOrderTrackDO;
 import cn.iocoder.yudao.module.mate.dal.mysql.goods.GoodsItemMapper;
+import cn.iocoder.yudao.module.mate.dal.mysql.auth.SysUserMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.goods.GoodsOrderMapper;
+import cn.iocoder.yudao.module.mate.dal.mysql.goods.GoodsOrderTrackMapper;
+import cn.iocoder.yudao.module.mate.enums.goods.GoodsTrackNodeEnum;
 import cn.iocoder.yudao.module.mate.enums.goods.GoodsOrderStatusEnum;
 import cn.iocoder.yudao.module.mate.enums.goods.GoodsStatusEnum;
 import cn.iocoder.yudao.module.mate.event.GoodsSoldEvent;
@@ -54,6 +58,12 @@ class GoodsServiceImplTest {
     private GoodsItemMapper goodsItemMapper;
     @Mock
     private GoodsOrderMapper goodsOrderMapper;
+    @Mock
+    private GoodsOrderTrackMapper goodsOrderTrackMapper;
+    @Mock
+    private SysUserMapper sysUserMapper;
+    @Mock
+    private GoodsOrderNotifier goodsOrderNotifier;
     @Mock
     private AuthService authService;
     @Mock
@@ -281,5 +291,102 @@ class GoodsServiceImplTest {
                 GoodsOrderStatusEnum.CANCELLED.getStatus()));
         assertEquals(false, GoodsOrderStatusEnum.canTransition(GoodsOrderStatusEnum.WAIT_PAY.getStatus(),
                 GoodsOrderStatusEnum.COMPLETED.getStatus()));
+    }
+
+    private GoodsOrderDO paidOrder(String orderNo) {
+        return GoodsOrderDO.builder().orderId(ORDER_ID).orderNo(orderNo).goodsId(GOODS_ID)
+                .buyerId(BUYER).sellerId(SELLER).amount(new BigDecimal("120.00"))
+                .status(GoodsOrderStatusEnum.PAID.getStatus()).build();
+    }
+
+    @Test
+    void shopExpressRequiresCompanyAndTrackingNo() {
+        // 快递没有单号，买家根本无处查件，必须直接拒掉而不是发一条"已发货"空消息
+        when(goodsOrderMapper.selectByNo("G-S1")).thenReturn(paidOrder("G-S1"));
+
+        ServiceException ex = assertThrows(ServiceException.class,
+                () -> goodsService.ship(SELLER, "G-S1", new GoodsService.ShipCmd(1, "顺丰速运", " ")));
+
+        assertEquals(1001, ex.getCode());
+        verify(goodsOrderMapper, never()).markShipped(anyLong(), any(), anyString(), anyString());
+    }
+
+    @Test
+    void shopExpressWritesLogisticsAndNotifiesBuyer() {
+        when(goodsOrderMapper.selectByNo("G-S2")).thenReturn(paidOrder("G-S2"));
+        when(goodsOrderMapper.markShipped(eq(ORDER_ID), eq(1), eq("顺丰速运"), eq("SF123456")))
+                .thenReturn(1);
+        when(goodsItemMapper.selectById(GOODS_ID)).thenReturn(goods(1, 0));
+
+        Integer status = goodsService.ship(SELLER, "G-S2",
+                new GoodsService.ShipCmd(1, "顺丰速运", "SF123456"));
+
+        assertEquals(GoodsOrderStatusEnum.DELIVERED.getStatus(), status);
+        ArgumentCaptor<GoodsOrderTrackDO> captor = ArgumentCaptor.forClass(GoodsOrderTrackDO.class);
+        verify(goodsOrderTrackMapper, org.mockito.Mockito.times(2)).insert(captor.capture());
+        // 快递要落「已发货」「运输中」两个节点，面交只有「已发货」
+        assertEquals(java.util.List.of(GoodsTrackNodeEnum.SHIPPED.getNode(), GoodsTrackNodeEnum.IN_TRANSIT.getNode()),
+                captor.getAllValues().stream().map(GoodsOrderTrackDO::getNode).toList());
+        verify(goodsOrderNotifier).notifyEvent(eq(SELLER), eq(BUYER), org.mockito.ArgumentMatchers.contains("SF123456"),
+                eq("goods-shipped-G-S2"));
+    }
+
+    @Test
+    void shopFaceToFaceNeedsNoTracking() {
+        when(goodsOrderMapper.selectByNo("G-S3")).thenReturn(paidOrder("G-S3"));
+        when(goodsOrderMapper.markShipped(eq(ORDER_ID), eq(2), any(), any())).thenReturn(1);
+        when(goodsItemMapper.selectById(GOODS_ID)).thenReturn(goods(1, 0));
+
+        assertEquals(GoodsOrderStatusEnum.DELIVERED.getStatus(),
+                goodsService.ship(SELLER, "G-S3", new GoodsService.ShipCmd(2, null, null)));
+        // 面交不写物流字段，避免详情页出现"物流公司 null"
+        verify(goodsOrderMapper).markShipped(ORDER_ID, 2, null, null);
+    }
+
+    @Test
+    void shipOnlyAllowedAfterPayment() {
+        GoodsOrderDO waitPay = GoodsOrderDO.builder().orderId(ORDER_ID).orderNo("G-S4").goodsId(GOODS_ID)
+                .buyerId(BUYER).sellerId(SELLER).amount(new BigDecimal("120.00"))
+                .status(GoodsOrderStatusEnum.WAIT_PAY.getStatus()).build();
+        when(goodsOrderMapper.selectByNo("G-S4")).thenReturn(waitPay);
+
+        ServiceException ex = assertThrows(ServiceException.class,
+                () -> goodsService.ship(SELLER, "G-S4", new GoodsService.ShipCmd(2, null, null)));
+        assertEquals(2002, ex.getCode());
+    }
+
+    @Test
+    void payNotifiesSellerToShip() {
+        // 这是本次修复的核心：买家付完款，卖家必须收到"待发货"通知，而不是毫不知情
+        GoodsOrderDO waitPay = GoodsOrderDO.builder().orderId(ORDER_ID).orderNo("G-S5").goodsId(GOODS_ID)
+                .buyerId(BUYER).sellerId(SELLER).amount(new BigDecimal("120.00"))
+                .status(GoodsOrderStatusEnum.WAIT_PAY.getStatus()).build();
+        when(goodsOrderMapper.selectByNo("G-S5")).thenReturn(waitPay);
+        when(goodsOrderMapper.markPaid(ORDER_ID, "P-9")).thenReturn(1);
+        when(goodsItemMapper.selectById(GOODS_ID)).thenReturn(goods(1, 0));
+
+        goodsService.payOrder(BUYER, "G-S5", "P-9");
+
+        verify(goodsOrderTrackMapper).insert(org.mockito.ArgumentMatchers.argThat(
+                (GoodsOrderTrackDO t) -> GoodsTrackNodeEnum.WAIT_SHIP.getNode().equals(t.getNode())));
+        verify(goodsOrderNotifier).notifyEvent(eq(BUYER), eq(SELLER),
+                org.mockito.ArgumentMatchers.contains("请尽快发货"), eq("goods-paid-G-S5"));
+    }
+
+    @Test
+    void receiptWritesReceivedAndFinishedNodes() {
+        when(goodsOrderMapper.selectByNo("G-S6")).thenReturn(paidOrder("G-S6"));
+        when(goodsOrderMapper.complete(ORDER_ID)).thenReturn(1);
+        when(goodsItemMapper.markSold(GOODS_ID)).thenReturn(1);
+        when(goodsItemMapper.selectById(GOODS_ID)).thenReturn(goods(1, 0));
+
+        goodsService.receipt(BUYER, "G-S6");
+
+        ArgumentCaptor<GoodsOrderTrackDO> captor = ArgumentCaptor.forClass(GoodsOrderTrackDO.class);
+        verify(goodsOrderTrackMapper, org.mockito.Mockito.times(2)).insert(captor.capture());
+        assertEquals(java.util.List.of(GoodsTrackNodeEnum.RECEIVED.getNode(), GoodsTrackNodeEnum.FINISHED.getNode()),
+                captor.getAllValues().stream().map(GoodsOrderTrackDO::getNode).toList());
+        verify(goodsOrderNotifier).notifyEvent(eq(BUYER), eq(SELLER),
+                org.mockito.ArgumentMatchers.contains("交易完成"), eq("goods-finished-G-S6"));
     }
 }

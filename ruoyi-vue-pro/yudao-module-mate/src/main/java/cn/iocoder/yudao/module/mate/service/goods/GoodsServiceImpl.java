@@ -3,14 +3,20 @@ package cn.iocoder.yudao.module.mate.service.goods;
 import cn.hutool.core.util.StrUtil;
 import cn.hutool.crypto.digest.DigestUtil;
 import cn.iocoder.yudao.module.mate.dal.dataobject.audit.AuditTaskDO;
+import cn.iocoder.yudao.module.mate.dal.dataobject.auth.SysUserDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.goods.GoodsItemDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.goods.GoodsOrderDO;
+import cn.iocoder.yudao.module.mate.dal.dataobject.goods.GoodsOrderTrackDO;
+import cn.iocoder.yudao.module.mate.dal.mysql.auth.SysUserMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.goods.GoodsItemMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.goods.GoodsOrderMapper;
+import cn.iocoder.yudao.module.mate.dal.mysql.goods.GoodsOrderTrackMapper;
 import cn.iocoder.yudao.module.mate.enums.audit.AuditBizTypeEnum;
 import cn.iocoder.yudao.module.mate.enums.audit.AuditStatusEnum;
+import cn.iocoder.yudao.module.mate.enums.goods.GoodsDeliveryTypeEnum;
 import cn.iocoder.yudao.module.mate.enums.goods.GoodsOrderStatusEnum;
 import cn.iocoder.yudao.module.mate.enums.goods.GoodsStatusEnum;
+import cn.iocoder.yudao.module.mate.enums.goods.GoodsTrackNodeEnum;
 import cn.iocoder.yudao.module.mate.event.GoodsSoldEvent;
 import cn.iocoder.yudao.module.mate.framework.web.CursorPage;
 import cn.iocoder.yudao.module.mate.service.audit.AuditService;
@@ -68,6 +74,12 @@ public class GoodsServiceImpl implements GoodsService {
     private GoodsItemMapper goodsItemMapper;
     @Resource
     private GoodsOrderMapper goodsOrderMapper;
+    @Resource
+    private GoodsOrderTrackMapper goodsOrderTrackMapper;
+    @Resource
+    private SysUserMapper sysUserMapper;
+    @Resource
+    private GoodsOrderNotifier goodsOrderNotifier;
     @Resource
     private AuthService authService;
     @Resource
@@ -353,6 +365,9 @@ public class GoodsServiceImpl implements GoodsService {
         if (goodsOrderMapper.markPaid(order.getOrderId(), payNo) == 0) {
             throw exception(PAY_ORDER_PAID);
         }
+        // 付款成功即对卖家可见：落一条"待发货"节点，并主动发消息提醒，避免"买家买完了卖家不知道"
+        insertTrack(order, GoodsTrackNodeEnum.WAIT_SHIP, "买家已付款，等待卖家发货", LocalDateTime.now());
+        notifySellerOnPaid(order);
         return new OrderResult(orderNo, GoodsOrderStatusEnum.PAID.getStatus(), order.getAmount(),
                 order.getPayDeadline());
     }
@@ -360,20 +375,62 @@ public class GoodsServiceImpl implements GoodsService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Integer ship(Long sellerId, String orderNo) {
+        // 旧签名没有物流信息：按面交处理，保持历史调用（老前端/旧用例）行为不变
+        return ship(sellerId, orderNo, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public Integer ship(Long sellerId, String orderNo, ShipCmd cmd) {
         GoodsOrderDO order = goodsOrderMapper.selectByNo(orderNo);
         if (order == null || !Objects.equals(order.getSellerId(), sellerId)) {
             throw exception(RESOURCE_OWNER_MISMATCH);
         }
         if (Objects.equals(order.getStatus(), GoodsOrderStatusEnum.DELIVERED.getStatus())) {
-            return GoodsOrderStatusEnum.DELIVERED.getStatus(); // 幂等
+            // 幂等：重复发货不再改写物流信息，否则买家看到的单号会被后一次覆盖
+            return GoodsOrderStatusEnum.DELIVERED.getStatus();
         }
         if (!GoodsOrderStatusEnum.canTransition(order.getStatus(), GoodsOrderStatusEnum.DELIVERED.getStatus())) {
             throw exception(RESOURCE_STATUS_INVALID); // 未支付不能发货
         }
-        if (goodsOrderMapper.markDelivered(order.getOrderId()) == 0) {
+        ShipCmd ship = normalizeShip(cmd);
+        if (goodsOrderMapper.markShipped(order.getOrderId(), ship.deliveryType(),
+                ship.shipCompany(), ship.trackingNo()) == 0) {
             throw exception(RESOURCE_STATUS_INVALID);
         }
+        LocalDateTime now = LocalDateTime.now();
+        GoodsItemDO goods = goodsItemMapper.selectById(order.getGoodsId());
+        if (Objects.equals(ship.deliveryType(), GoodsDeliveryTypeEnum.EXPRESS.getType())) {
+            String express = ship.shipCompany() + " " + ship.trackingNo();
+            insertTrack(order, GoodsTrackNodeEnum.SHIPPED, "卖家已发货：" + express, now);
+            insertTrack(order, GoodsTrackNodeEnum.IN_TRANSIT, "包裹已揽收，正在运输中", now);
+        } else {
+            insertTrack(order, GoodsTrackNodeEnum.SHIPPED, "卖家已当面交付，等待买家确认", now);
+        }
+        // 提醒买家：发货才算真正开始等收货，没有这条消息买家只会反复刷详情页
+        String title = goods == null ? "你买的闲置" : "「" + goods.getTitle() + "」";
+        String text = Objects.equals(ship.deliveryType(), GoodsDeliveryTypeEnum.EXPRESS.getType())
+                ? "卖家已发货" + title + "，" + ship.shipCompany() + " 运单号 " + ship.trackingNo() + "，收到后请确认收货"
+                : "卖家已当面交付" + title + "，确认没问题后请点确认收货";
+        goodsOrderNotifier.notifyEvent(sellerId, order.getBuyerId(), text, "goods-shipped-" + orderNo);
         return GoodsOrderStatusEnum.DELIVERED.getStatus();
+    }
+
+    @Override
+    public List<TrackItem> listTracks(Long userId, String orderNo) {
+        GoodsOrderDO order = goodsOrderMapper.selectByNo(orderNo);
+        if (order == null) {
+            throw exception(RESOURCE_OWNER_MISMATCH);
+        }
+        assertParticipant(order, userId);
+        List<GoodsOrderTrackDO> rows = goodsOrderTrackMapper.selectByOrder(order.getOrderId());
+        if (!rows.isEmpty()) {
+            return rows.stream()
+                    .map(t -> new TrackItem(t.getNode(), t.getTitle(), t.getContent(), t.getHappenTime()))
+                    .toList();
+        }
+        // 历史订单没有轨迹行：按订单字段兜底还原，保证进度条不空
+        return synthesizeTracks(order);
     }
 
     @Override
@@ -393,6 +450,14 @@ public class GoodsServiceImpl implements GoodsService {
             throw exception(RESOURCE_STATUS_INVALID);
         }
         goodsItemMapper.markSold(order.getGoodsId());
+        LocalDateTime now = LocalDateTime.now();
+        insertTrack(order, GoodsTrackNodeEnum.RECEIVED, "买家已确认收货", now);
+        insertTrack(order, GoodsTrackNodeEnum.FINISHED, "交易完成", now);
+        GoodsItemDO goods = goodsItemMapper.selectById(order.getGoodsId());
+        goodsOrderNotifier.notifyEvent(buyerId, order.getSellerId(),
+                "买家已确认收货，" + (goods == null ? "闲置" : "「" + goods.getTitle() + "」")
+                        + "交易完成，货款已结算给你",
+                "goods-finished-" + orderNo);
         eventPublisher.publishEvent(new GoodsSoldEvent(order.getGoodsId(), order.getOrderId(),
                 order.getSellerId(), order.getBuyerId(), order.getAmount()));
         return GoodsOrderStatusEnum.COMPLETED.getStatus();
@@ -415,6 +480,8 @@ public class GoodsServiceImpl implements GoodsService {
         if (goodsOrderMapper.cancel(order.getOrderId(), StrUtil.blankToDefault(reason, "买家取消")) == 0) {
             throw exception(RESOURCE_STATUS_INVALID);
         }
+        insertTrack(order, GoodsTrackNodeEnum.CANCELLED,
+                StrUtil.blankToDefault(reason, "买家取消"), LocalDateTime.now());
         goodsItemMapper.release(order.getGoodsId());
         return GoodsOrderStatusEnum.CANCELLED.getStatus();
     }
@@ -435,24 +502,26 @@ public class GoodsServiceImpl implements GoodsService {
     }
 
     @Override
-    public CursorPage<OrderItem> myOrders(Long userId, Integer role, String cursor, int size) {
+    public CursorPage<OrderItem> myOrders(Long userId, Integer role, Integer status, String cursor, int size) {
         int pageSize = size <= 0 ? 20 : Math.min(size, MAX_PAGE_SIZE);
         Long beforeId = parseCursor(cursor);
         List<GoodsOrderDO> rows = new ArrayList<>(
-                goodsOrderMapper.selectMyOrders(userId, role, beforeId, pageSize + 1));
+                goodsOrderMapper.selectMyOrders(userId, role, status, beforeId, pageSize + 1));
         boolean hasMore = rows.size() > pageSize;
         if (hasMore) {
             rows = new ArrayList<>(rows.subList(0, pageSize));
         }
         String nextCursor = hasMore ? String.valueOf(rows.get(rows.size() - 1).getOrderId()) : null;
-        return new CursorPage<>(rows.stream()
-                .map(o -> new OrderItem(o.getOrderId(), o.getOrderNo(), o.getGoodsId(), o.getBuyerId(),
-                        o.getSellerId(), o.getAmount(), o.getStatus(), o.getPayDeadline(),
-                        o.getPaidAt(), o.getCreateTime()))
-                .toList(), nextCursor, hasMore);
+        return new CursorPage<>(toOrderItems(rows), nextCursor, hasMore);
     }
 
     // ========== 内部方法 ==========
+
+    @Override
+    public Long countToShip(Long sellerId) {
+        Long count = goodsOrderMapper.countToShip(sellerId);
+        return count == null ? 0L : count;
+    }
 
     @Override
     public OrderItem getOrder(Long userId, Long orderId) {
@@ -461,7 +530,7 @@ public class GoodsServiceImpl implements GoodsService {
             throw exception(RESOURCE_OWNER_MISMATCH);
         }
         assertParticipant(order, userId);
-        return toOrderItem(order);
+        return toOrderItems(List.of(order)).get(0);
     }
 
     @Override
@@ -471,7 +540,7 @@ public class GoodsServiceImpl implements GoodsService {
             throw exception(RESOURCE_OWNER_MISMATCH);
         }
         assertParticipant(order, userId);
-        return toOrderItem(order);
+        return toOrderItems(List.of(order)).get(0);
     }
 
     private void assertParticipant(GoodsOrderDO order, Long userId) {
@@ -480,10 +549,140 @@ public class GoodsServiceImpl implements GoodsService {
         }
     }
 
-    private OrderItem toOrderItem(GoodsOrderDO o) {
-        return new OrderItem(o.getOrderId(), o.getOrderNo(), o.getGoodsId(), o.getBuyerId(),
-                o.getSellerId(), o.getAmount(), o.getStatus(), o.getPayDeadline(),
-                o.getPaidAt(), o.getCreateTime());
+    /**
+     * 批量补订单的展示信息（商品标题/首图、买卖双方昵称）。
+     *
+     * 列表页只有 order 行，直接渲染会出现"闲置 #2129500034541666305 / 卖家 "这种半截卡片；
+     * 这里按 goodsId、userId 各查一次批量补齐，避免 N+1。
+     */
+    private List<OrderItem> toOrderItems(List<GoodsOrderDO> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, GoodsItemDO> goodsMap = new HashMap<>();
+        List<Long> goodsIds = rows.stream().map(GoodsOrderDO::getGoodsId).filter(Objects::nonNull).distinct().toList();
+        if (!goodsIds.isEmpty()) {
+            for (GoodsItemDO goods : goodsItemMapper.selectBatchIds(goodsIds)) {
+                goodsMap.put(goods.getGoodsId(), goods);
+            }
+        }
+        Map<Long, SysUserDO> userMap = new HashMap<>();
+        List<Long> userIds = new ArrayList<>();
+        rows.forEach(r -> {
+            if (r.getBuyerId() != null) {
+                userIds.add(r.getBuyerId());
+            }
+            if (r.getSellerId() != null) {
+                userIds.add(r.getSellerId());
+            }
+        });
+        if (!userIds.isEmpty()) {
+            for (SysUserDO user : sysUserMapper.selectByIdList(userIds.stream().distinct().toList())) {
+                userMap.put(user.getUserId(), user);
+            }
+        }
+        return rows.stream().map(o -> toOrderItem(o, goodsMap.get(o.getGoodsId()), userMap)).toList();
+    }
+
+    private OrderItem toOrderItem(GoodsOrderDO o, GoodsItemDO goods, Map<Long, SysUserDO> userMap) {
+        SysUserDO buyer = userMap.get(o.getBuyerId());
+        SysUserDO seller = userMap.get(o.getSellerId());
+        String cover = goods == null || goods.getImages() == null || goods.getImages().isEmpty()
+                ? null : goods.getImages().get(0);
+        GoodsDeliveryTypeEnum delivery = GoodsDeliveryTypeEnum.of(o.getDeliveryType());
+        return new OrderItem(o.getOrderId(), o.getOrderNo(), o.getGoodsId(),
+                goods == null ? "闲置 #" + o.getGoodsId() : goods.getTitle(), cover,
+                o.getBuyerId(), buyer == null ? "" : StrUtil.blankToDefault(buyer.getNickname(), ""),
+                o.getSellerId(), seller == null ? "" : StrUtil.blankToDefault(seller.getNickname(), ""),
+                o.getAmount(), o.getStatus(), o.getDeliveryType(), delivery == null ? null : delivery.getName(),
+                o.getShipCompany(), o.getTrackingNo(), o.getPayDeadline(), o.getPaidAt(),
+                o.getShippedAt(), o.getReceivedAt(), o.getCreateTime());
+    }
+
+    /** 幂等落节点：同一订单同一节点只写一行，重复发货/重复确认不产生重复轨迹 */
+    private void insertTrack(GoodsOrderDO order, GoodsTrackNodeEnum node, String content, LocalDateTime happenTime) {
+        if (goodsOrderTrackMapper.selectByOrderAndNode(order.getOrderId(), node.getNode()) != null) {
+            return;
+        }
+        try {
+            goodsOrderTrackMapper.insert(GoodsOrderTrackDO.builder()
+                    .orderId(order.getOrderId())
+                    .orderNo(order.getOrderNo())
+                    .node(node.getNode())
+                    .title(node.getTitle())
+                    .content(content)
+                    .happenTime(happenTime)
+                    .build());
+        } catch (DuplicateKeyException ex) {
+            // 并发下唯一键兜底，已有节点就不重复写
+        }
+    }
+
+    /** 历史订单（M16 之前）没有轨迹行时，按订单字段还原进度，前端不必为空态单独写分支 */
+    private List<TrackItem> synthesizeTracks(GoodsOrderDO order) {
+        List<TrackItem> items = new ArrayList<>();
+        if (GoodsOrderStatusEnum.of(order.getStatus()) == null) {
+            return items;
+        }
+        if (Objects.equals(order.getStatus(), GoodsOrderStatusEnum.WAIT_PAY.getStatus())) {
+            items.add(new TrackItem(GoodsTrackNodeEnum.WAIT_SHIP.getNode(), "待付款",
+                    "订单已创建，等待买家付款", order.getCreateTime()));
+            return items;
+        }
+        if (Objects.equals(order.getStatus(), GoodsOrderStatusEnum.CANCELLED.getStatus())
+                || Objects.equals(order.getStatus(), GoodsOrderStatusEnum.TIMEOUT.getStatus())) {
+            items.add(new TrackItem(GoodsTrackNodeEnum.CANCELLED.getNode(), "已取消",
+                    StrUtil.blankToDefault(order.getCancelReason(), "订单已关闭"), order.getFinishedAt()));
+            return items;
+        }
+        items.add(new TrackItem(GoodsTrackNodeEnum.WAIT_SHIP.getNode(), "待发货",
+                "买家已付款，等待卖家发货", order.getPaidAt() == null ? order.getCreateTime() : order.getPaidAt()));
+        if (order.getShippedAt() != null) {
+            String content = order.getShipCompany() == null
+                    ? "卖家已交付" : order.getShipCompany() + " " + StrUtil.blankToDefault(order.getTrackingNo(), "");
+            items.add(new TrackItem(GoodsTrackNodeEnum.SHIPPED.getNode(), "已发货", content, order.getShippedAt()));
+            if (Objects.equals(order.getDeliveryType(), GoodsDeliveryTypeEnum.EXPRESS.getType())) {
+                items.add(new TrackItem(GoodsTrackNodeEnum.IN_TRANSIT.getNode(), "运输中",
+                        "包裹在途，等待买家确认", order.getShippedAt()));
+            }
+        }
+        if (Objects.equals(order.getStatus(), GoodsOrderStatusEnum.COMPLETED.getStatus())) {
+            items.add(new TrackItem(GoodsTrackNodeEnum.RECEIVED.getNode(), "已签收", "买家已确认收货",
+                    order.getReceivedAt()));
+            items.add(new TrackItem(GoodsTrackNodeEnum.FINISHED.getNode(), "交易完成", "交易已完成",
+                    order.getReceivedAt()));
+        }
+        return items;
+    }
+
+    private void notifySellerOnPaid(GoodsOrderDO order) {
+        GoodsItemDO goods = goodsItemMapper.selectById(order.getGoodsId());
+        String title = goods == null ? "闲置" : "「" + goods.getTitle() + "」";
+        goodsOrderNotifier.notifyEvent(order.getBuyerId(), order.getSellerId(),
+                "买家已拍下" + title + "并付款 ¥" + order.getAmount().toPlainString()
+                        + "，订单号 " + order.getOrderNo() + "，请尽快发货",
+                "goods-paid-" + order.getOrderNo());
+    }
+
+    /** 发货入参校验：快递必须给公司+运单号，面交不写物流；未传方式时按有无运单号推断 */
+    private ShipCmd normalizeShip(ShipCmd cmd) {
+        Integer type = cmd == null ? null : cmd.deliveryType();
+        String company = cmd == null ? null : StrUtil.trimToNull(cmd.shipCompany());
+        String trackingNo = cmd == null ? null : StrUtil.trimToNull(cmd.trackingNo());
+        if (type == null) {
+            type = GoodsDeliveryTypeEnum.infer(trackingNo);
+        }
+        if (GoodsDeliveryTypeEnum.of(type) == null) {
+            throw exception(PARAM_INVALID);
+        }
+        if (Objects.equals(type, GoodsDeliveryTypeEnum.EXPRESS.getType())) {
+            if (company == null || trackingNo == null
+                    || company.length() > 32 || trackingNo.length() > 64) {
+                throw exception(PARAM_INVALID); // 快递必须有物流公司和运单号，否则买家无从查件
+            }
+            return new ShipCmd(type, company, trackingNo);
+        }
+        return new ShipCmd(type, null, null);
     }
 
     @Override

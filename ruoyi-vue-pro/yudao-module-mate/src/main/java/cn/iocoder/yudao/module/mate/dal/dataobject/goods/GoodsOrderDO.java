@@ -34,6 +34,14 @@ public class GoodsOrderDO extends BaseDO {
     private LocalDateTime payDeadline;
     private String payNo;
     private LocalDateTime paidAt;
+    /** 1快递 2面交，见 GoodsDeliveryTypeEnum；未发货时为 null */
+    private Integer deliveryType;
+    private String shipCompany;
+    private String trackingNo;
+    /** 卖家发货时间：列表/详情直接读，明细节点见 goods_order_track */
+    private LocalDateTime shippedAt;
+    /** 买家确认收货时间 */
+    private LocalDateTime receivedAt;
     private String cancelReason;
     private LocalDateTime finishedAt;
 }

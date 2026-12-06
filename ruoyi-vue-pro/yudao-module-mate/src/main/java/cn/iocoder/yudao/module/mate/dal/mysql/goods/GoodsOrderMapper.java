@@ -25,16 +25,24 @@ public interface GoodsOrderMapper extends BaseMapperX<GoodsOrderDO> {
                 .eq(GoodsOrderDO::getBuyerId, buyerId));
     }
 
-    /** role=1 买入（buyer），2 卖出（seller） */
-    default List<GoodsOrderDO> selectMyOrders(Long userId, Integer role, Long beforeId, int limit) {
+    /** role=1 买入（buyer），2 卖出（seller）；status 非空时按订单状态过滤（卖家"待发货"视图用） */
+    default List<GoodsOrderDO> selectMyOrders(Long userId, Integer role, Integer status, Long beforeId, int limit) {
         LambdaQueryWrapperX<GoodsOrderDO> wrapper = new LambdaQueryWrapperX<>();
         if (Integer.valueOf(2).equals(role)) {
             wrapper.eq(GoodsOrderDO::getSellerId, userId);
         } else {
             wrapper.eq(GoodsOrderDO::getBuyerId, userId);
         }
+        wrapper.eqIfPresent(GoodsOrderDO::getStatus, status);
         wrapper.ltIfPresent(GoodsOrderDO::getOrderId, beforeId);
         return selectListLimitN(wrapper.orderByDesc(GoodsOrderDO::getOrderId), limit);
+    }
+
+    /** 待发货数量：卖家列表页红点用，只数已付款未发货的 */
+    default Long countToShip(Long sellerId) {
+        return selectCount(new LambdaQueryWrapperX<GoodsOrderDO>()
+                .eq(GoodsOrderDO::getSellerId, sellerId)
+                .eq(GoodsOrderDO::getStatus, 1));
     }
 
     /** 状态机 CAS：待支付 -> 已支付待交付。0 行说明不是待支付（已支付/已取消/已超时） */
@@ -42,13 +50,15 @@ public interface GoodsOrderMapper extends BaseMapperX<GoodsOrderDO> {
             + "WHERE order_id = #{orderId} AND status = 0 AND deleted = b'0'")
     int markPaid(@Param("orderId") Long orderId, @Param("payNo") String payNo);
 
-    /** 已支付待交付 -> 已发货 */
-    @Update("UPDATE goods_order SET status = 5, update_time = NOW() "
+    /** 已支付待交付 -> 已发货：同时落交付方式与物流信息，后续进度条按这些字段渲染 */
+    @Update("UPDATE goods_order SET status = 5, delivery_type = #{deliveryType}, "
+            + "ship_company = #{shipCompany}, tracking_no = #{trackingNo}, shipped_at = NOW(), update_time = NOW() "
             + "WHERE order_id = #{orderId} AND status = 1 AND deleted = b'0'")
-    int markDelivered(@Param("orderId") Long orderId);
+    int markShipped(@Param("orderId") Long orderId, @Param("deliveryType") Integer deliveryType,
+                    @Param("shipCompany") String shipCompany, @Param("trackingNo") String trackingNo);
 
     /** 待交付/已发货 -> 已完成 */
-    @Update("UPDATE goods_order SET status = 2, finished_at = NOW(), update_time = NOW() "
+    @Update("UPDATE goods_order SET status = 2, received_at = NOW(), finished_at = NOW(), update_time = NOW() "
             + "WHERE order_id = #{orderId} AND status IN (1, 5) AND deleted = b'0'")
     int complete(@Param("orderId") Long orderId);
 
