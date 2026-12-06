@@ -201,7 +201,7 @@ import CursorList from '@/components/CursorList.vue'
 import StateView from '@/components/StateView.vue'
 import ReportPopup from '@/components/ReportPopup.vue'
 import ShareToFriendPopup from '@/components/ShareToFriendPopup.vue'
-import { auditSignup, deleteDemand, formDemand, getDemand, getDemandProgress, listSignups, quitDemand, signupDemand } from '@/api/demand'
+import { auditSignup, deleteDemand, formDemand, getDemand, getDemandProgress, listSignups, pickMySignupStatus, quitDemand, signupDemand } from '@/api/demand'
 import { getUserCard } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
 import {
@@ -308,11 +308,26 @@ async function load() {
     const data = await getDemand(demandId)
     demand.value = data?.demand || null
     signupStatus.value = data?.signupStatus ?? null
-    await Promise.all([loadPublisher(), loadProgress()])
+    await Promise.all([loadPublisher(), loadProgress(), loadMySignup()])
   } catch (e) {
     error.value = e
   } finally {
     loading.value = false
+  }
+}
+
+/**
+ * 后端 GET /demands/{id} 只返回需求本体，"我报没报名"要单独查。
+ * 不查的话报名成功后页面仍旧显示「报名参加」，用户会以为没提交上。
+ * 非发起者且没报过名时接口回 1004，这里视为"没报名"，不打扰用户。
+ */
+async function loadMySignup() {
+  try {
+    const data = await listSignups(demandId, { size: 50 })
+    const rows = Array.isArray(data?.list) ? data.list : []
+    signupStatus.value = pickMySignupStatus(rows, userStore.userId)
+  } catch (e) {
+    signupStatus.value = null
   }
 }
 

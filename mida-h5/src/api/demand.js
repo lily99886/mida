@@ -61,3 +61,18 @@ export function quitDemand(demandId) {
     idempotencySignature: `demand-quit ${demandId}`
   })
 }
+
+/**
+ * 从报名列表里挑出"我"这条的审核状态。
+ *
+ * 后端详情接口只返回需求本体，报名状态得靠报名列表反查；而报名列表对"发起者/已报名者"才开放，
+ * 其他人会拿到 1004。所以这里只做纯函数筛选，调用方把异常吞掉即可。
+ * 返回值：0 待审核 / 1 已通过 / 2 已拒绝 / 3 已退出 / null 没报过名。
+ */
+export function pickMySignupStatus(rows, userId) {
+  if (!Array.isArray(rows) || !userId) return null
+  const mine = rows.find((row) => String(row?.userId ?? '') === String(userId))
+  if (!mine) return null
+  const status = Number(mine.auditStatus)
+  return Number.isNaN(status) ? null : status
+}

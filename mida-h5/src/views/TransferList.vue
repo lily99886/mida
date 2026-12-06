@@ -61,7 +61,7 @@ import { useRouter } from 'vue-router'
 import { showDialog, showSuccessToast, showToast } from 'vant'
 import CursorList from '@/components/CursorList.vue'
 import { cancelTransfer, confirmReceipt, listTransfers } from '@/api/trade'
-import { TRANSFER_SCENE, TRANSFER_STATUS, TRANSFER_STATUS_COLOR, label as enumLabel } from '@/constants/enums'
+import { TRANSFER_SCENE_TEXT, TRANSFER_STATUS, TRANSFER_STATUS_COLOR, label as enumLabel } from '@/constants/enums'
 import { useUserStore } from '@/stores/user'
 
 const router = useRouter()
@@ -87,7 +87,7 @@ function statusColor(status) {
 }
 
 function sceneText(scene) {
-  return enumLabel(TRANSFER_SCENE, Number(scene), '转账')
+  return enumLabel(TRANSFER_SCENE_TEXT, Number(scene), '转账')
 }
 
 function formatAmount(value) {

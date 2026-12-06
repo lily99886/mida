@@ -424,7 +424,20 @@ public class DemandServiceImpl implements DemandService {
         if (demand.getGenderLimit() != 0 && !demand.getGenderLimit().equals(user.getGender())) {
             throw exception(PARAM_INVALID);
         }
-        if (signupMapper.selectByDemandAndUser(demandId, userId) != null) {
+        MateSignupDO existing = signupMapper.selectByDemandAndUser(demandId, userId);
+        if (existing != null) {
+            Integer auditStatus = existing.getAuditStatus();
+            // 被发起者拒绝(2)或自己退出(3)之后还能再报一次：复用原来那行，回到待审核。
+            // 直接抛重复报名会让"退出"变成不可逆操作，页面上却还挂着「报名参加」按钮。
+            if (auditStatus != null && (auditStatus == 2 || auditStatus == 3)) {
+                signupMapper.updateById(MateSignupDO.builder()
+                        .signupId(existing.getSignupId())
+                        .message(message)
+                        .auditStatus(0)
+                        .creditSnapshot(user.getCreditScore())
+                        .build());
+                return existing.getSignupId();
+            }
             throw exception(SIGNUP_DUPLICATE);
         }
         MateSignupDO signup = MateSignupDO.builder()

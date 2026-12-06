@@ -25,7 +25,9 @@ import java.time.LocalDateTime;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
@@ -63,6 +65,8 @@ class PaymentServiceImplTest {
     private TradePayRecordMapper payRecordMapper;
     @Mock
     private WalletFlowMapper flowMapper;
+    @Mock
+    private TradeLedgerService tradeLedgerService;
 
     @InjectMocks
     private PaymentServiceImpl paymentService;
@@ -186,8 +190,31 @@ class PaymentServiceImplTest {
                 USER_ID, new BigDecimal("100.00"), "123456", "same-key");
 
         assertEquals("R-1", result.rechargeNo());
-        // 幂等键重复提交：不再入账、不再写流水
+        // 幂等键重复提交：不再入账、不再写流水、不再补转账记录
+        verify(tradeLedgerService, never()).recordSettled(anyLong(), anyLong(), any(), anyInt(), anyString(), anyString());
         verify(walletService, never()).credit(anyLong(), any());
         verify(flowMapper, never()).insert(any(cn.iocoder.yudao.module.mate.dal.dataobject.trade.WalletFlowDO.class));
+    }
+
+    @Test
+    void rechargeWritesTransferRecordOnce() {
+        when(rechargeMapper.selectByNo(anyString())).thenReturn(null);
+        when(rechargeMapper.markPaid(any(), anyString())).thenReturn(1);
+        when(walletService.credit(anyLong(), any()))
+                .thenReturn(new BigDecimal("100.00"));
+        when(tradeLedgerService.recordSettled(anyLong(), anyLong(), any(), anyInt(), anyString(), anyString()))
+                .thenReturn(8001L);
+
+        PaymentService.RechargeResult result = paymentService.recharge(
+                USER_ID, new BigDecimal("100.00"), "123456", "fresh-key");
+
+        assertEquals(new BigDecimal("100.00"), result.available());
+        // 充值在账面上是"平台 -> 用户"，场景 4，钱包流水要能指回这笔转账
+        verify(tradeLedgerService).recordSettled(eq(TradeLedgerService.PLATFORM_USER_ID), eq(USER_ID),
+                eq(new BigDecimal("100.00")), eq(TradeLedgerService.SCENE_RECHARGE),
+                anyString(), eq("钱包充值"));
+        verify(flowMapper).insert(org.mockito.ArgumentMatchers.argThat(
+                (cn.iocoder.yudao.module.mate.dal.dataobject.trade.WalletFlowDO flow) ->
+                        Long.valueOf(8001L).equals(flow.getTransferId())));
     }
 }

@@ -62,10 +62,21 @@ export const TRANSFER_STATUS_COLOR = {
   4: '#f53f3f'
 }
 
+/** 主动转账时可选场景：只允许 1-3，后端 TransferService 对 4/5 会直接拒绝 */
 export const TRANSFER_SCENE = {
   1: '直接转账',
   2: '活动分摊',
   3: '二手交易'
+}
+
+/**
+ * 转账记录的展示文案：4/5 是充值、会员/增值这类"平台侧"资金动作，
+ * 由支付中心自动落账，不能用来发起转账，所以单独放一份。
+ */
+export const TRANSFER_SCENE_TEXT = {
+  ...TRANSFER_SCENE,
+  4: '钱包充值',
+  5: '会员 / 增值服务'
 }
 
 export const RISK_LEVEL = {

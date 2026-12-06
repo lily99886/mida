@@ -1102,10 +1102,38 @@ onBeforeUnmount(() => {
 }
 
 .chat__field {
-  flex: 1;
-  padding: 6px 10px;
+  flex: 1 1 auto;
+  /* 必须给 min-width:0：否则 textarea 的默认宽度撑住 flex 项，
+     输入区在窄屏/长文本时被挤到看不见，打进去的字也不回显 */
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 12px;
   background: #f7f8fa;
-  border-radius: 8px;
+  border-radius: 10px;
+  align-items: center;
+}
+
+.chat__field :deep(.van-field__body) {
+  width: 100%;
+}
+
+.chat__field :deep(.van-field__control) {
+  min-height: 24px;
+  max-height: 96px;
+  line-height: 1.5;
+  color: var(--mida-text);
+}
+
+/* 桌面端：输入条跟正文一样让出左侧 232px 导航，贴在功能栏右侧；
+   移动端维持原来的全宽底部输入栏 */
+@media (min-width: 1024px) {
+  .chat__input {
+    left: calc(50% + 116px);
+    width: calc(100% - 232px);
+    max-width: calc(var(--mida-shell-width) - 232px);
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -8px 24px rgba(31, 35, 41, 0.06);
+  }
 }
 
 .chat__popup {

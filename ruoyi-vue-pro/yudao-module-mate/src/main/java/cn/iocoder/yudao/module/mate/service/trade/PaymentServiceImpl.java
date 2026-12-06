@@ -67,6 +67,8 @@ public class PaymentServiceImpl implements PaymentService {
     @Resource
     private WalletService walletService;
     @Resource
+    private TradeLedgerService tradeLedgerService;
+    @Resource
     private MemberOrderMapper memberOrderMapper;
     @Resource
     private GoodsOrderMapper goodsOrderMapper;
@@ -123,6 +125,9 @@ public class PaymentServiceImpl implements PaymentService {
         String title = order.getOrderType() != null && order.getOrderType() == 1 ? "会员开通" : "增值服务";
         writeRecord(userId, order.getOrderNo(), order.getOrderType() != null && order.getOrderType() == 1
                 ? ORDER_TYPE_MEMBER : ORDER_TYPE_VALUE_ADDED, order.getAmount(), payNo, title);
+        // 会员/增值属于"向平台付费"，补一条转账记录，用户点开转账记录能看到这笔支出
+        tradeLedgerService.recordSettled(userId, TradeLedgerService.PLATFORM_USER_ID, order.getAmount(),
+                TradeLedgerService.SCENE_SERVICE, payNo, title);
         return new PayResult(order.getOrderNo(), payNo, order.getAmount(), 2, title);
     }
 
@@ -145,6 +150,9 @@ public class PaymentServiceImpl implements PaymentService {
         GoodsService.OrderResult result = goodsService.payOrder(userId, order.getOrderNo(), payNo);
         String title = "二手交易 " + order.getOrderNo();
         writeRecord(userId, order.getOrderNo(), ORDER_TYPE_GOODS, order.getAmount(), payNo, title);
+        // 二手成交是"买家 → 卖家"，转账场景沿用 3（二手交易），收款方就是卖家
+        tradeLedgerService.recordSettled(userId, order.getSellerId(), order.getAmount(),
+                3, payNo, title);
         return new PayResult(order.getOrderNo(), payNo, order.getAmount(), result.status(), title);
     }
 
@@ -199,14 +207,19 @@ public class PaymentServiceImpl implements PaymentService {
         return new RechargeResult(rechargeNo, money, available, payNo);
     }
 
-    /** 充值到账：CAS 置已到账 → 钱包入账 → 写资金流水，三者同事务 */
+    /** 充值到账：CAS 置已到账 → 钱包入账 → 写资金流水 → 写转账记录，四者同事务 */
     private BigDecimal settleRecharge(WalletRechargeDO order, String payNo) {
         if (rechargeMapper.markPaid(order.getRechargeId(), payNo) == 0) {
             // 已到账（并发/重复点击）：不再入账
             return walletService.getWallet(order.getUserId()).available();
         }
         BigDecimal available = walletService.credit(order.getUserId(), order.getAmount());
+        // 充值在账面上是"平台 → 用户"，场景 4；转账记录与钱包流水互相能对上
+        Long transferId = tradeLedgerService.recordSettled(TradeLedgerService.PLATFORM_USER_ID,
+                order.getUserId(), order.getAmount(), TradeLedgerService.SCENE_RECHARGE,
+                payNo, "钱包充值");
         flowMapper.insert(WalletFlowDO.builder()
+                .transferId(transferId)
                 .userId(order.getUserId())
                 .direction(2) // 2 转入
                 .amount(order.getAmount())

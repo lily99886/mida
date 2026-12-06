@@ -1,7 +1,9 @@
 package cn.iocoder.yudao.module.mate.service.match;
 
 import cn.iocoder.yudao.framework.common.exception.ServiceException;
+import cn.iocoder.yudao.module.mate.dal.dataobject.auth.SysUserDO;
 import cn.iocoder.yudao.module.mate.dal.dataobject.match.MateDemandDO;
+import cn.iocoder.yudao.module.mate.dal.dataobject.match.MateSignupDO;
 import cn.iocoder.yudao.module.mate.dal.mysql.auth.SysUserMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.im.NotifyRecordMapper;
 import cn.iocoder.yudao.module.mate.dal.mysql.match.MateDemandMapper;
@@ -100,5 +102,47 @@ class DemandServiceImplTest {
 
         assertEquals(1002001, ex.getCode());
         verify(demandMapper, never()).updateById(any(MateDemandDO.class));
+    }
+
+    @Test
+    void quitUserCanSignupAgain() {
+        // 退出(3)/被拒(2)之后必须能重新报名，否则"退出"变成不可逆操作
+        MateDemandDO demand = MateDemandDO.builder().demandId(DEMAND_ID).publisherId(OWNER)
+                .status(DemandStatusEnum.RECRUITING.getStatus()).needCount(3).joinedCount(1)
+                .authLimit(1).genderLimit(0).build();
+        when(demandMapper.selectById(DEMAND_ID)).thenReturn(demand);
+        when(sysUserMapper.selectById(OTHER)).thenReturn(
+                SysUserDO.builder()
+                        .userId(OTHER).authLevel(3).creditScore(700).gender(1).build());
+        when(signupMapper.selectByDemandAndUser(DEMAND_ID, OTHER)).thenReturn(
+                MateSignupDO.builder().signupId(9001L).demandId(DEMAND_ID).userId(OTHER)
+                        .auditStatus(3).message("old").build());
+
+        Long signupId = demandService.signup(OTHER, DEMAND_ID, "第二次报名");
+
+        assertEquals(9001L, signupId);
+        ArgumentCaptor<MateSignupDO> captor = ArgumentCaptor.forClass(MateSignupDO.class);
+        verify(signupMapper).updateById(captor.capture());
+        assertEquals(0, captor.getValue().getAuditStatus());
+        assertEquals("第二次报名", captor.getValue().getMessage());
+    }
+
+    @Test
+    void pendingSignupStillRejectedAsDuplicate() {
+        MateDemandDO demand = MateDemandDO.builder().demandId(DEMAND_ID).publisherId(OWNER)
+                .status(DemandStatusEnum.RECRUITING.getStatus()).needCount(3).joinedCount(1)
+                .authLimit(1).genderLimit(0).build();
+        when(demandMapper.selectById(DEMAND_ID)).thenReturn(demand);
+        when(sysUserMapper.selectById(OTHER)).thenReturn(
+                SysUserDO.builder()
+                        .userId(OTHER).authLevel(3).creditScore(700).gender(1).build());
+        when(signupMapper.selectByDemandAndUser(DEMAND_ID, OTHER)).thenReturn(
+                MateSignupDO.builder().signupId(9002L).demandId(DEMAND_ID).userId(OTHER)
+                        .auditStatus(0).build());
+
+        ServiceException ex = assertThrows(ServiceException.class,
+                () -> demandService.signup(OTHER, DEMAND_ID, "重复"));
+        assertEquals(2002004, ex.getCode());
+        verify(signupMapper, never()).updateById(any(MateSignupDO.class));
     }
 }
