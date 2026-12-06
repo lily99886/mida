@@ -48,7 +48,15 @@ export function findPlan(planId) {
 export function parseDateTime(value) {
   if (!value) return null
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value
-  const date = new Date(String(value).replace(/-/g, '/'))
+  // 后端 LocalDateTime 序列化成毫秒时间戳，new Date('1799243756000') 是 Invalid Date
+  if (typeof value === 'number' || /^\d+$/.test(String(value))) {
+    const date = new Date(Number(value))
+    return Number.isNaN(date.getTime()) ? null : date
+  }
+  const str = String(value)
+  // hybrid 层 toDateTime 产出带 T 的 ISO 串，new Date 原生可解析；
+  // 只有空格分隔的 'YYYY-MM-DD HH:mm:ss' 才需把 - 换成 /（Safari 兼容），换在 T 串上会得到 Invalid Date
+  const date = new Date(str.includes('T') ? str : str.replace(/-/g, '/'))
   return Number.isNaN(date.getTime()) ? null : date
 }
 

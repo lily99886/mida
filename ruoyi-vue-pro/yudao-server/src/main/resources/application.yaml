@@ -396,6 +396,12 @@ yudao:
       - goods_item
       - goods_order
       - goods_category
+      # M14/M15/M16 新增（风控处置 / 统一审批任务 / 二手物流轨迹）：
+      # 同样没有 tenant_id 列，不忽略的话租户拦截器会给查询拼上 tenant_id，
+      # 表现为实名认证、风控处置、二手物流相关接口一律 500（Unknown column 'tenant_id'）
+      - risk_disposition
+      - audit_task
+      - goods_order_track
     ignore-caches:
       - user_role_ids
       - permission_menu_ids

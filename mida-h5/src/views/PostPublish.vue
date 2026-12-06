@@ -21,15 +21,26 @@
 
         <div class="post-publish__images">
           <div class="post-publish__label">
-            <span>图片链接</span>
-            <span class="muted">选填，一行一个，最多 3 张</span>
+            <span>图片</span>
+            <span class="muted">选填，最多 3 张</span>
+          </div>
+          <div class="post-publish__uploader">
+            <van-uploader
+              :max-count="3"
+              :disabled="uploading"
+              accept="image/jpeg,image/png,image/gif,image/webp"
+              :before-read="onPickFile"
+            />
+            <span class="muted post-publish__upload-tip">
+              {{ uploading ? '上传中…' : 'jpg / png / gif / webp，单张不超过 5MB' }}
+            </span>
           </div>
           <van-field
             v-model="imageText"
             type="textarea"
             rows="2"
             autosize
-            placeholder="https://example.com/a.jpg"
+            placeholder="也可以直接粘贴图片地址，一行一个"
           />
           <div v-if="imageUrls.length" class="post-publish__preview">
             <van-image
@@ -44,7 +55,7 @@
               <template #error><span class="muted">无法预览</span></template>
             </van-image>
           </div>
-          <p class="muted post-publish__tip">点图片可以移除。后端目前没有图片上传接口，所以这里填图片地址。</p>
+          <p class="muted post-publish__tip">点图片可以移除。上传后的地址形如 /api/v1/files/static/xxx.jpg，可以直接引用。</p>
         </div>
       </div>
     </div>
@@ -81,11 +92,13 @@ import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { showToast } from 'vant'
 import { createPost } from '@/api/social'
+import { uploadImage } from '@/api/file'
 
 const router = useRouter()
 const content = ref('')
 const imageText = ref('')
 const submitting = ref(false)
+const uploading = ref(false)
 
 const imageUrls = computed(() =>
   imageText.value
@@ -103,6 +116,12 @@ async function submit() {
   }
   if (text.length > 2000) {
     showToast('内容最多 2000 字')
+    return
+  }
+  // 后端只收站内相对路径（object_key），http(s) 开头会被判 1001；这里提前拦下并给明确提示
+  const external = imageUrls.value.find((item) => /^https?:\/\//i.test(item))
+  if (external) {
+    showToast('外链图片后端不收，请用上方按钮上传')
     return
   }
   submitting.value = true
@@ -123,6 +142,37 @@ function removeImage(index) {
   const target = imageUrls.value[index]
   const kept = rows.filter((item) => item.trim() !== target)
   imageText.value = kept.join('\n')
+}
+
+/**
+ * van-uploader 只当「选文件」的触发器：图片列表统一由 imageText 渲染，
+ * 所以这里返回 false 阻止它把文件读进自己的列表。
+ */
+function onPickFile(file) {
+  const raw = file?.file || file
+  if (!raw) return false
+  if (imageUrls.value.length >= 3) {
+    showToast('最多 3 张')
+    return false
+  }
+  upload(raw)
+  return false
+}
+
+async function upload(raw) {
+  uploading.value = true
+  try {
+    const result = await uploadImage(raw)
+    const url = result?.url
+    if (!url) throw new Error('上传成功但没拿到图片地址')
+    const current = imageText.value.trim()
+    imageText.value = current ? `${current}\n${url}` : url
+    showToast('图片已上传')
+  } catch (e) {
+    showToast(e.message || '上传失败')
+  } finally {
+    uploading.value = false
+  }
 }
 </script>
 
@@ -184,6 +234,18 @@ function removeImage(index) {
 .post-publish__images :deep(.van-cell) {
   padding-left: 0;
   padding-right: 0;
+}
+
+.post-publish__uploader {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 6px 0 4px;
+}
+
+.post-publish__upload-tip {
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .post-publish__preview {

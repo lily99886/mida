@@ -36,7 +36,8 @@ export const BIZ_ERRORS = {
   1001006: { message: '该QQ邮箱已绑定其他账号', action: ERROR_ACTIONS.SILENT, level: 1 },
   1001007: { message: '验证码邮件发送失败，请稍后重试', action: ERROR_ACTIONS.RETRY, level: 1 },
   1001008: { message: '邮件服务未配置，请联系管理员', action: ERROR_ACTIONS.SILENT, level: 2 },
-  1002003: { message: '需求人数已满', action: ERROR_ACTIONS.REFRESH, level: 1 }
+  1002003: { message: '需求人数已满', action: ERROR_ACTIONS.REFRESH, level: 1 },
+  1006003: { message: '图片不合法：仅支持 jpg/png/gif/webp，单张不超过 5MB', action: ERROR_ACTIONS.FIELD, level: 1 }
 }
 
 export const DEFAULT_ERROR = {
