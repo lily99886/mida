@@ -330,28 +330,38 @@ public class TransferServiceImpl implements TransferService {
     }
 
     private CreateResult toResult(WalletTransferDO transfer) {
-        return new CreateResult(transfer.getTransferNo(), transfer.getStatus(), transfer.getDelayUntil());
+        return toResult(transfer, null);
+    }
+
+    private CreateResult toResult(WalletTransferDO transfer, Long sessionId) {
+        return new CreateResult(transfer.getTransferNo(), transfer.getStatus(), transfer.getDelayUntil(), sessionId);
     }
 
     /**
      * 转账结果 + 提交后同步 IM 转账卡片。
      * 消息注册在 afterCommit：转账失败回滚时不会留下悬空卡片；
      * 消息发送失败也不会反过来把资金事务拖回滚（详见 {@link TransferMessageNotifier}）。
+     *
+     * <p>会话 ID 要在返回前就解析好（无 sessionId 时建两人单聊），
+     * 这样前端从好友列表直接转账也能拿到会话、把用户带回聊天看卡片。</p>
      */
     private CreateResult toResultNotifying(WalletTransferDO transfer, Long payerId, Long payeeId, Long sessionId) {
         String transferNo = transfer.getTransferNo();
+        Long resolvedSessionId = sessionId != null
+                ? sessionId
+                : transferMessageNotifier.resolveSingleSessionIdSafely(payerId, payeeId);
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
             // 理论上 create 有 @Transactional，走不到这里；保留兜底避免消息静默丢失
-            transferMessageNotifier.notifyCreated(payerId, payeeId, sessionId, transferNo);
-            return toResult(transfer);
+            transferMessageNotifier.notifyCreated(payerId, payeeId, resolvedSessionId, transferNo);
+            return toResult(transfer, resolvedSessionId);
         }
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                transferMessageNotifier.notifyCreated(payerId, payeeId, sessionId, transferNo);
+                transferMessageNotifier.notifyCreated(payerId, payeeId, resolvedSessionId, transferNo);
             }
         });
-        return toResult(transfer);
+        return toResult(transfer, resolvedSessionId);
     }
 
     private TransferItem toItem(WalletTransferDO transfer) {

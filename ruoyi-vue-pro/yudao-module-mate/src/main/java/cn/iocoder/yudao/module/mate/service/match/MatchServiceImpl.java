@@ -281,13 +281,13 @@ public class MatchServiceImpl implements MatchService {
         long low = Math.min(userId, peerId);
         long high = Math.max(userId, peerId);
         MateMatchDO match = matchMapper.selectByLowHigh(low, high);
-        if (match == null) {
-            // 关系已不存在（可能是对方先删的）：清完关注已是最终态，直接返回
-            return;
+        if (match != null) {
+            // 物理删除而不是逻辑删除：uk_low_high 占用会让重新喜欢时插不进去
+            matchMapper.deletePhysicallyById(match.getMatchId());
         }
-        // 物理删除而不是逻辑删除：uk_low_high 占用会让重新喜欢时插不进去
-        matchMapper.deletePhysicallyById(match.getMatchId());
-        // 归档两人之间的全部单聊：双方会话列表消失，对方再发消息按"会话不存在"拒绝
+        // 归档两人之间的全部单聊：不看 match 记录在不在，一律清。
+        // 否则会出现"已经删了好友，但聊天列表里还挂着一条会话"：
+        // 重复删除（match 已空）、转账时自动建的两人单聊（match_id 为空）、对方先删。
         sessionService.archiveSinglesBetween(userId, peerId);
     }
 }

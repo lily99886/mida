@@ -52,6 +52,39 @@ function nextSessionId(state) {
   return String(max + 1)
 }
 
+/**
+ * 转账落到哪个会话：优先用请求带的 sessionId（聊天页内转账），
+ * 否则退回与该收款方的单聊，实在没有就新建一条——
+ * 对齐后端 TransferMessageNotifier.resolveSession 的 getOrCreateSingleSession 回落。
+ */
+function resolveTransferSession(state, payeeId, sessionId) {
+  const wanted = sessionId ? String(sessionId) : ''
+  if (wanted) {
+    const hit = state.sessions.find((item) => String(item.sessionId) === wanted)
+    if (hit) return hit
+  }
+  const peerId = String(payeeId || '')
+  const single = state.sessions.find((item) => Number(item.type) === 1
+    && (String(item.peerId) === peerId || String(item.target?.userId) === peerId))
+  if (single) return single
+  const peer = (state.peers || []).find((item) => String(item.userId) === peerId)
+  const created = {
+    sessionId: nextSessionId(state),
+    type: 1,
+    memberCount: 2,
+    unreadCount: 0,
+    title: peer?.nickname || peerId,
+    peerId,
+    peerNickname: peer?.nickname || peerId,
+    target: { userId: peerId, nickname: peer?.nickname || peerId, avatarUrl: peer?.avatarUrl || '' },
+    lastMessage: null,
+    updatedAt: timeOffset(0)
+  }
+  state.sessions.unshift(created)
+  state.messages[String(created.sessionId)] = []
+  return created
+}
+
 // ---------------- 主页 / 动态 ----------------
 // 契约里 HomepageVO 只有基础字段，这里额外带几个前端会用到的扩展字段，
 // 真实后端没有时前端一律 v-if 降级，不会报错。
@@ -648,7 +681,8 @@ export function handleMock(config) {
     return ok(postVO(state, post))
   }
 
-  // 删除搭子：契约里还没有删除关系接口，mock 先按"移除匹配记录"处理
+  // 删除搭子：对齐后端 removeMatch —— 解除双向关注后，和这个人的单聊会话也要一起消失，
+  // 否则就是"删了但列表里还在"。后端是归档(status=2)后再从列表过滤，mock 直接移除更直观。
   const removeFriendMatch = url.match(/^\/matches\/([^/]+)$/)
   if (method === 'DELETE' && removeFriendMatch) {
     const targetId = String(removeFriendMatch[1])
@@ -660,6 +694,12 @@ export function handleMock(config) {
         || (String(item.userId) === targetId && String(item.targetId) === String(state.user.userId))
       )
     )
+    const droppedSessionIds = state.sessions
+      .filter((item) => Number(item.type) === 1
+        && (String(item.peerId) === targetId || String(item.target?.userId) === targetId))
+      .map((item) => String(item.sessionId))
+    state.sessions = state.sessions.filter((item) => !droppedSessionIds.includes(String(item.sessionId)))
+    droppedSessionIds.forEach((id) => { delete state.messages[id] })
     commit()
     return ok({ removed: state.matches.length !== before })
   }
@@ -833,7 +873,9 @@ export function handleMock(config) {
   }
 
   if (method === 'GET' && url === '/matches') {
-    const rows = Array.isArray(state.matches) && state.matches.length ? state.matches : FALLBACK_MATCHES
+    // 只在"状态里压根没有 matches 字段"（老版本 localStorage）时用兜底数据；
+    // 列表被删空就该返回空，否则删完好友一刷新又全回来了。
+    const rows = Array.isArray(state.matches) ? state.matches : FALLBACK_MATCHES
     return ok({ ...paginate(rows, params), remainQuota: 8 })
   }
 
@@ -1275,13 +1317,36 @@ export function handleMock(config) {
     }
     state.transfers.unshift(transfer)
     state.wallet.available = (Number(state.wallet.available) - amount).toFixed(2)
-    if (risk === 0) state.wallet.frozen = state.wallet.frozen
+    // 对齐后端 TransferMessageNotifier：转账成功必须在会话里留一条转账卡片，
+    // 收款方才知道"这笔钱是谁转的"；只有付款方自己在 mock 里看到，未读记给会话即可。
+    const session = resolveTransferSession(state, transfer.payeeId, body.sessionId)
+    const targetKey = String(session.sessionId)
+    state.seq = Number(state.seq || 9102) + 1
+    const cardMessage = {
+      messageId: `M${state.seq}`,
+      sessionId: targetKey,
+      seq: state.seq,
+      senderId: state.user.userId,
+      contentType: 3,
+      cardType: 2,
+      bizNo: transfer.transferNo,
+      clientMsgId: `transfer:${transfer.transferNo}`,
+      status: 1,
+      createdAt: timeOffset(0)
+    }
+    const sessionMessages = state.messages[targetKey] || []
+    if (!sessionMessages.some((item) => String(item.clientMsgId) === cardMessage.clientMsgId)) {
+      state.messages[targetKey] = [...sessionMessages, cardMessage]
+    }
+    session.lastMessage = { contentType: 3, content: '', createdAt: cardMessage.createdAt }
+    session.updatedAt = cardMessage.createdAt
     commit()
     return ok({
       transferNo: transfer.transferNo,
       status: transfer.status,
       delayUntil: transfer.delayUntil,
-      riskLevel: risk
+      riskLevel: risk,
+      sessionId: targetKey
     })
   }
 

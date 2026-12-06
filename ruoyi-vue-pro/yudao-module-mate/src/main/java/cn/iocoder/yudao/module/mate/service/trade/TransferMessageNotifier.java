@@ -43,7 +43,7 @@ public class TransferMessageNotifier {
      */
     public void notifyCreated(Long payerId, Long payeeId, Long sessionId, String transferNo) {
         try {
-            Long targetSessionId = resolveSession(payerId, payeeId, sessionId);
+            Long targetSessionId = resolveSessionId(payerId, payeeId, sessionId);
             if (targetSessionId == null) {
                 log.warn("[notifyCreated][transferNo({}) 无可用会话，跳过转账卡片]", transferNo);
                 return;
@@ -58,11 +58,25 @@ public class TransferMessageNotifier {
     }
 
     /**
+     * 供转账接口同步返回用：afterCommit 才发消息，但会话 ID 得在接口返回前就知道，
+     * 否则前端从好友列表转账后拿不到会话、点不了"返回聊天"。
+     * 只在请求没带 sessionId 时调用，内部就是两人单聊的 getOrCreate。
+     */
+    public Long resolveSingleSessionIdSafely(Long payerId, Long payeeId) {
+        try {
+            return sessionService.getOrCreateSingleSession(payerId, payeeId);
+        } catch (RuntimeException ex) {
+            log.warn("[resolveSingleSessionIdSafely][payer({}) payee({}) 解析会话失败]", payerId, payeeId, ex);
+            return null;
+        }
+    }
+
+    /**
      * 会话 ID 优先用转账请求带来的（聊天页内转账）；
      * 从好友列表/钱包直接转账时前端没有会话上下文，回落为两人单聊会话，
      * 保证收款方一定能收到提示，而不是"钱到了但消息列表静悄悄"。
      */
-    private Long resolveSession(Long payerId, Long payeeId, Long sessionId) {
+    private Long resolveSessionId(Long payerId, Long payeeId, Long sessionId) {
         if (sessionId != null) {
             return sessionId;
         }

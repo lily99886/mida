@@ -55,7 +55,7 @@ public class AppTransferController {
     }
 
     @Schema(name = "TransferCreateRespVO")
-    public record CreateRespVO(String transferNo, Integer status, LocalDateTime delayUntil) {
+    public record CreateRespVO(String transferNo, Integer status, LocalDateTime delayUntil, Long sessionId) {
     }
 
     public record TransferVO(Long transferId, String transferNo, Long payerId, Long payeeId, BigDecimal amount,
@@ -78,7 +78,7 @@ public class AppTransferController {
         TransferService.CreateResult result = transferService.create(requireLogin(),
                 new TransferService.CreateCmd(reqVO.payeeId(), reqVO.sessionId(), reqVO.amount(),
                         reqVO.scene(), reqVO.payPassword(), reqVO.remark()), idempotencyKey);
-        return success(new CreateRespVO(result.transferNo(), result.status(), result.delayUntil()));
+        return success(new CreateRespVO(result.transferNo(), result.status(), result.delayUntil(), result.sessionId()));
     }
 
     @GetMapping

@@ -1,5 +1,10 @@
 <template>
   <div class="app-shell">
+    <!-- 演示数据版（VITE_MOCK=true）里所有会话/好友/余额都是本地假数据，
+         加个角标免得把 mock 的现象当成后端 bug 排查。真后端版（5174）不会出现。 -->
+    <div v-if="mockMode" class="app-shell__mock-badge" title="当前是本地演示数据，不连接后端">
+      演示数据
+    </div>
     <AppSidebar />
     <div class="app-shell__main">
       <router-view />
@@ -9,9 +14,25 @@
 
 <script setup>
 import AppSidebar from '@/components/AppSidebar.vue'
+
+const mockMode = String(import.meta.env.VITE_MOCK).toLowerCase() === 'true'
 </script>
 
 <style scoped>
+.app-shell__mock-badge {
+  position: fixed;
+  top: 8px;
+  right: 8px;
+  z-index: 3000;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 18px;
+  color: #7a4b00;
+  background: rgba(255, 190, 60, 0.92);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  pointer-events: none;
+}
 .app-shell {
   min-height: 100vh;
   max-width: var(--mida-shell-width);

@@ -39,7 +39,12 @@ public interface TransferService {
         }
     }
 
-    record CreateResult(String transferNo, Integer status, LocalDateTime delayUntil) {
+    /**
+     * @param sessionId 转账卡片实际落到的会话：请求带了 sessionId 就原样返回，
+     *                  从好友列表/钱包直接转账时返回自动建好的两人单聊，
+     *                  前端据此才能把"返回聊天"按钮点回正确会话。
+     */
+    record CreateResult(String transferNo, Integer status, LocalDateTime delayUntil, Long sessionId) {
     }
 
     record TransferItem(Long transferId, String transferNo, Long payerId, Long payeeId, BigDecimal amount,

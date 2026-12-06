@@ -220,10 +220,15 @@ const friends = ref([])
 const friendsLoading = ref(false)
 
 /**
- * 从聊天页进来才有会话 ID。转账成功后后端会在这个会话里落一条转账卡片，
- * 所以结果页要能一键回到对话，看到自己刚发出的转账气泡（与微信一致）。
+ * 转账卡片落到哪个会话：优先用后端回传的 sessionId。
+ * 从好友列表直接转账时请求里没有会话上下文，后端会自动建两人单聊并把 ID 返回，
+ * 用上它结果页才能一键回到对话看到自己刚发出的转账气泡（与微信一致）。
  */
-const chatSessionId = computed(() => (route.query.sessionId ? String(route.query.sessionId) : ''))
+const chatSessionId = computed(() => {
+  const fromResult = result.value?.sessionId
+  if (fromResult) return String(fromResult)
+  return route.query.sessionId ? String(route.query.sessionId) : ''
+})
 
 function backToChat() {
   if (!chatSessionId.value) return

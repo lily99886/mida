@@ -27,6 +27,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -111,6 +112,8 @@ class TransferServiceImplTest {
         }
         TransferService.CreateResult result = transferService.create(PAYER, cmd, "key-" + tc);
         assertEquals(expectStatus, result.status());
+        // 请求已带会话时原样回传，前端据此才能跳回聊天看转账卡片
+        assertEquals(9001L, result.sessionId());
         if (expectStatus == 1) {
             // 延迟到账必须写 delay_until，定时任务才有扫描依据
             assertEquals(true, result.delayUntil() != null && result.delayUntil().isAfter(LocalDateTime.now()));
@@ -130,6 +133,30 @@ class TransferServiceImplTest {
 
         assertEquals("T-EXIST", result.transferNo());
         assertEquals(2, result.status());
+    }
+
+    /**
+     * 从好友列表/钱包直接转账时请求没有 sessionId：后端要自动建两人单聊，
+     * 并把会话 ID 回传给前端，否则结果页点不了"返回聊天"、也看不到刚发的卡片。
+     */
+    @Test
+    void noSessionIdFallsBackToSingleSessionAndReturnsIt() {
+        lenient().when(authService.getAuthLevel(PAYER)).thenReturn(2);
+        lenient().when(transferMapper.selectByNo(anyString())).thenReturn(null);
+        lenient().when(transferMapper.sumTodayOutgoing(eq(PAYER), any())).thenReturn(new BigDecimal("0.00"));
+        lenient().when(riskService.evaluate(anyLong(), anyInt(), any()))
+                .thenReturn(new RiskService.RiskResult(0, 0));
+        lenient().when(transferMapper.insert(any(WalletTransferDO.class))).thenReturn(1);
+        lenient().when(walletService.debit(eq(PAYER), any())).thenReturn(new BigDecimal("900.00"));
+        lenient().when(walletService.credit(eq(PAYEE), any())).thenReturn(new BigDecimal("100.00"));
+        lenient().when(transferMapper.markSettledFromWaiting(anyLong())).thenReturn(1);
+        when(transferMessageNotifier.resolveSingleSessionIdSafely(PAYER, PAYEE)).thenReturn(777L);
+
+        TransferService.CreateResult result = transferService.create(PAYER,
+                new TransferService.CreateCmd(PAYEE, null, new BigDecimal("100.00"), 1, null), "no-session-key");
+
+        assertEquals(777L, result.sessionId());
+        verify(transferMessageNotifier).notifyCreated(eq(PAYER), eq(PAYEE), eq(777L), anyString());
     }
 
     @Test
