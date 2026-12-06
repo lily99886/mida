@@ -35,7 +35,7 @@ public class AppMatchController {
     @Schema(name = "MatchLocationReqVO")
     public record LocationReqVO(@NotNull Double longitude, @NotNull Double latitude, @NotNull String cityCode) {}
     public record SwipeReqVO(@NotNull Long targetId, @NotNull Integer action) {}
-    public record SwipeRespVO(Boolean matched, Long matchId) {}
+    public record SwipeRespVO(Boolean matched, Long matchId, Long sessionId) {}
 
     public record MatchVO(Long matchId, Long userId, String nickname, String avatarUrl, Integer authLevel,
                           Integer schoolId, Long sessionId, Integer source, LocalDateTime createdAt) {}
@@ -113,7 +113,11 @@ public class AppMatchController {
     public CommonResult<SwipeRespVO> swipe(@Valid @RequestBody SwipeReqVO reqVO) {
         MateMatchDO match = matchService.swipe(SecurityFrameworkUtils.getLoginUserId(),
                 reqVO.targetId(), reqVO.action());
-        return success(new SwipeRespVO(match != null, match == null ? null : match.getMatchId()));
+        // sessionId 一起返回：前端加到搭子后要能直接跳进聊天，
+        // 只给 matchId 的话它拿不到会话，只能提示"你们成为搭子了"却进不去。
+        return success(new SwipeRespVO(match != null,
+                match == null ? null : match.getMatchId(),
+                match == null ? null : match.getSessionId()));
     }
 
     @DeleteMapping("/{peerId}")

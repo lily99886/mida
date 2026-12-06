@@ -20,7 +20,7 @@ import org.springframework.data.geo.GeoResults;
 import org.springframework.data.geo.Metrics;
 import org.springframework.data.geo.Point;
 import org.springframework.data.redis.connection.RedisGeoCommands.GeoLocation;
-import org.springframework.data.redis.connection.RedisGeoCommands.GeoSearchCommandArgs;
+import org.springframework.data.redis.connection.RedisGeoCommands.GeoRadiusCommandArgs;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.domain.geo.GeoReference;
 import org.springframework.stereotype.Service;
@@ -84,11 +84,12 @@ public class MatchServiceImpl implements MatchService {
         SysUserDO me = sysUserMapper.selectById(userId);
         // 默认 10km：种子用户彼此相距 8-10km，3km 会一个都搜不到；上限 50km 防止全表扫描
         double radius = radiusKm == null ? 10.0 : Math.min(radiusKm, 50.0);
-        GeoResults<GeoLocation<String>> results = stringRedisTemplate.opsForGeo().search(
-                geoKey(cityCode),
-                GeoReference.fromCoordinate(longitude, latitude),
-                new Distance(radius, Metrics.KILOMETERS),
-                GeoSearchCommandArgs.newGeoSearchArgs().includeDistance().sortAscending().limit(50));
+        // 用 GEORADIUS 而不是 GEOSEARCH：两者语义等价，
+        // 但 GEOSEARCH 要 Redis 6.2+，本地联调用的 5.0 会直接报 unknown command。
+        Circle circle = new Circle(new Point(longitude, latitude), new Distance(radius, Metrics.KILOMETERS));
+        GeoResults<GeoLocation<String>> results = stringRedisTemplate.opsForGeo()
+                .radius(geoKey(cityCode), circle,
+                        GeoRadiusCommandArgs.newGeoRadiusArgs().includeDistance().sortAscending().limit(50));
         List<NearbyUser> list = new ArrayList<>();
         if (results == null) {
             return list;
@@ -244,7 +245,11 @@ public class MatchServiceImpl implements MatchService {
                 .build();
         matchMapper.insert(match);
         eventPublisher.publishEvent(new MatchCreatedEvent(low, high, 1));
-        return match;
+        // 监听器是同步 @EventListener，事件发布时已建好会话并回填 match.session_id；
+        // 但上面这个内存对象是插入时的快照，sessionId 还是 null，
+        // 所以重查一次把会话 ID 带出去，前端拿到就能直接进聊天。
+        MateMatchDO created = matchMapper.selectByLowHigh(low, high);
+        return created != null ? created : match;
     }
 
     @Override

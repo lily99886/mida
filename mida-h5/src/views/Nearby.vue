@@ -79,7 +79,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { showDialog, showToast } from 'vant'
 import CursorList from '@/components/CursorList.vue'
@@ -90,6 +90,7 @@ import UserCardPopup from '@/components/UserCardPopup.vue'
 import { nearbyUsers, reportLocation, swipe } from '@/api/match'
 import { addFriendRequest } from '@/utils/friendRequests'
 import { cityNameOf } from '@/constants/regions'
+import { cityCenterOf } from '@/constants/cities'
 
 const router = useRouter()
 const cityCode = ref('513401')
@@ -124,8 +125,32 @@ function onFilterChange() {
   listRef.value?.refresh()
 }
 
-function onSelectCity({ code }) {
+/**
+ * 按所选城市的中心坐标上报定位。
+ * 附近列表是以"我上次上报的坐标"为圆心、在 geo:online:<cityCode> 里做半径查询，
+ * 所以城市和坐标必须是同一个地方；浏览器定位在本机（比如在深圳）却选了西昌时，
+ * 坐标会写进西昌的 GEO，距离算出几千公里，一个都搜不到。
+ */
+async function reportCityCenter(code) {
+  const center = cityCenterOf(code)
+  if (!center) return false
+  await reportLocation({ longitude: center[0], latitude: center[1], cityCode: code })
+  located.value = true
+  return true
+}
+
+async function onSelectCity({ code }) {
   cityCode.value = code
+  // 切到具体城市就直接落到该城市中心，换个城市立刻能看到那座城市的人
+  if (code) {
+    try {
+      await reportCityCenter(code)
+      showToast(`已定位到${cityNameOf(code)}`)
+    } catch (e) {
+      // 上报失败也让列表刷新，至少能看到服务端已有数据
+    }
+  }
+  listRef.value?.refresh?.()
 }
 
 function openCard(item) {
@@ -169,40 +194,65 @@ function onCardSwipe(userId) {
   like(userId)
 }
 
-function onLocate() {
+async function onLocate() {
   if (!/^\d{6}$/.test(cityCode.value)) {
     showToast('请先选择具体城市再上报定位')
     return
   }
-  if (!navigator.geolocation) {
-    showToast('当前浏览器不支持定位')
-    return
-  }
   locating.value = true
-  navigator.geolocation.getCurrentPosition(
-    async (position) => {
-      try {
-        await reportLocation({
-          longitude: position.coords.longitude,
-          latitude: position.coords.latitude,
-          cityCode: cityCode.value
-        })
-        located.value = true
-        showToast('定位已上报')
-        listRef.value?.refresh()
-      } catch (e) {
-        showToast(e.message)
-      } finally {
-        locating.value = false
-      }
-    },
-    (error) => {
-      locating.value = false
-      showToast(`定位失败：${error.message}`)
-    },
-    { timeout: 10000, enableHighAccuracy: true }
-  )
+  try {
+    // 已知城市中心就按中心定位（演示/联调最稳，不受浏览器权限和真实所在地影响）
+    if (await reportCityCenter(cityCode.value)) {
+      showToast(`定位已上报：${cityLabel.value}`)
+      listRef.value?.refresh?.()
+      return
+    }
+    // 没有中心坐标的城市才退回浏览器定位
+    await locateByBrowser()
+  } finally {
+    locating.value = false
+  }
 }
+
+function locateByBrowser() {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) {
+      showToast('当前浏览器不支持定位')
+      return resolve()
+    }
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        try {
+          await reportLocation({
+            longitude: position.coords.longitude,
+            latitude: position.coords.latitude,
+            cityCode: cityCode.value
+          })
+          located.value = true
+          showToast('定位已上报')
+          listRef.value?.refresh?.()
+        } catch (e) {
+          showToast(e.message)
+        }
+        resolve()
+      },
+      (error) => {
+        showToast(`定位失败：${error.message}`)
+        resolve()
+      },
+      { timeout: 10000, enableHighAccuracy: true }
+    )
+  })
+}
+
+// 首次进入先把"我"按当前城市中心落位，否则附近列表是空的（服务端要用我的坐标当圆心）
+onMounted(async () => {
+  try {
+    await reportCityCenter(cityCode.value)
+  } catch (e) {
+    // 上报失败不影响列表展示，用户还可以手动点定位
+  }
+})
 </script>
 
 <style scoped>

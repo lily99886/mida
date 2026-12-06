@@ -239,6 +239,7 @@ import { addFriendRequest, loadFriendRequests } from '@/utils/friendRequests'
 import { matchedAtText, normalizeMatch } from '@/utils/friendList'
 import { ensureLocalThread, isRealSessionId } from '@/utils/localChat'
 import { cityNameOf } from '@/constants/regions'
+import { cityCenterOf } from '@/constants/cities'
 
 const router = useRouter()
 const route = useRoute()
@@ -342,11 +343,34 @@ function setRadius(value) {
   matchIndex.value = 0
 }
 
-function onSelectCity({ code }) {
+/**
+ * 按所选城市中心上报定位。
+ * 附近列表以"我上报的坐标"为圆心、在 geo:online:<cityCode> 里查半径，
+ * 城市和坐标必须是同一个地方；浏览器定位在本机却选了别的城市时，
+ * 坐标会落进错误的 GEO，距离算出上千公里，列表永远为空。
+ */
+async function reportCityCenter(code) {
+  const center = cityCenterOf(code)
+  if (!center) return false
+  await reportLocation({ longitude: center[0], latitude: center[1], cityCode: code })
+  located.value = true
+  return true
+}
+
+async function onSelectCity({ code }) {
   cityCode.value = code
-  nearbyListRef.value?.refresh()
   candidates.value = []
   matchIndex.value = 0
+  // 切到具体城市就落到该城市中心，换个城市立刻能看到那座城市的人
+  if (code) {
+    try {
+      await reportCityCenter(code)
+      showToast(`已定位到${cityNameOf(code)}`)
+    } catch (e) {
+      // 上报失败也让列表刷新，至少能看到服务端已有数据
+    }
+  }
+  nearbyListRef.value?.refresh()
 }
 
 function refreshCurrent() {
@@ -545,6 +569,13 @@ watch(() => route.query.tab, syncTabFromQuery)
 
 onMounted(async () => {
   syncTabFromQuery(route.query.tab)
+  // 先把"我"按当前城市中心落位：附近列表要用我的坐标当圆心，没上报过就永远是空
+  try {
+    await reportCityCenter(cityCode.value)
+    nearbyListRef.value?.refresh?.()
+  } catch (e) {
+    // 定位失败不影响其它统计，用户也可以手动点定位
+  }
   // 顶部统计先填上搭子数，避免首屏长期显示占位横线
   try {
     const page = await myMatches({ size: 50 })

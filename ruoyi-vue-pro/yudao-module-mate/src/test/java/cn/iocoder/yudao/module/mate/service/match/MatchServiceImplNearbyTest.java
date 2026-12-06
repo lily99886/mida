@@ -10,9 +10,8 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.data.geo.Distance;
-import org.springframework.data.redis.connection.RedisGeoCommands.GeoSearchCommandArgs;
-import org.springframework.data.redis.domain.geo.GeoReference;
+import org.springframework.data.geo.Circle;
+import org.springframework.data.redis.connection.RedisGeoCommands.GeoRadiusCommandArgs;
 import org.springframework.data.redis.core.GeoOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
@@ -24,6 +23,9 @@ import static org.mockito.Mockito.when;
 
 /**
  * B-5：附近的人默认半径 3km 搜不到任何种子用户（彼此相距 8-10km），改为默认 10km、上限 50km。
+ * <p>
+ * 查询用 GEORADIUS（{@code radius()}）而不是 GEOSEARCH（{@code search()}）：
+ * 两者语义等价，但本地联调用的 Redis 5.0 不支持 GEOSEARCH。
  */
 @ExtendWith(MockitoExtension.class)
 @SuppressWarnings({"unchecked", "rawtypes"})
@@ -50,15 +52,14 @@ class MatchServiceImplNearbyTest {
     /** 跑一次 nearby 并抓出真正传给 Redis GEO 的半径 */
     private double capturedRadiusKm(Double radiusKm) {
         when(stringRedisTemplate.opsForGeo()).thenReturn(geoOperations);
-        when(geoOperations.search(anyString(), any(GeoReference.class), any(Distance.class),
-                any(GeoSearchCommandArgs.class))).thenReturn(null);
+        when(geoOperations.radius(anyString(), any(Circle.class), any(GeoRadiusCommandArgs.class)))
+                .thenReturn(null);
 
         matchService.nearby(USER_ID, "513401", 102.0, 28.0, radiusKm);
 
-        ArgumentCaptor<Distance> captor = ArgumentCaptor.forClass(Distance.class);
-        verify(geoOperations).search(anyString(), any(GeoReference.class), captor.capture(),
-                any(GeoSearchCommandArgs.class));
-        return captor.getValue().getValue();
+        ArgumentCaptor<Circle> captor = ArgumentCaptor.forClass(Circle.class);
+        verify(geoOperations).radius(anyString(), captor.capture(), any(GeoRadiusCommandArgs.class));
+        return captor.getValue().getRadius().getValue();
     }
 
     @Test
